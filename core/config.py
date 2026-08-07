@@ -3,6 +3,7 @@ from pathlib import Path
 
 
 class Config:
+
     def __init__(self):
         config_path = Path("data/config.json")
 
@@ -11,5 +12,13 @@ class Config:
 
         print("[CONFIG] Configuration loaded.")
 
-    def get(self, key):
-        return self.data.get(key)
+    def get(self, *keys):
+        value = self.data
+
+        for key in keys:
+            if isinstance(value, dict):
+                value = value.get(key)
+            else:
+                return None
+
+        return value

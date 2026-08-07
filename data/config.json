@@ -1,5 +1,15 @@
 {
-    "provider": "ollama",
-    "developer": "Gavi",
-    "version": "0.2.0"
+    "provider": {
+        "primary": "gemini",
+        "fallback": "ollama",
+        "auto_switch": true
+    },
+
+    "gemini": {
+        "model": "gemini-flash-latest"
+    },
+
+    "ollama": {
+        "model": "llama3"
+    }
 }

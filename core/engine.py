@@ -16,7 +16,7 @@ class JarvisEngine:
         self.provider_manager = None
         self.command_router = None
         self.intent_parser = IntentParser()
-    
+
     def start(self):
         print("[ENGINE] Initializing Jarvis Engine...\n")
 
@@ -38,9 +38,9 @@ class JarvisEngine:
     def load_provider(self):
         self.provider_manager = ProviderManager()
 
-        provider = self.provider_manager.get_provider()
-
-        print(f"[PROVIDER] Loaded: {provider.get_name()}")
+        print(
+            f"[PROVIDER] Loaded: {self.provider_manager.get_provider_name()}"
+        )
 
     def load_commands(self):
         self.command_router = CommandRouter()
@@ -53,18 +53,19 @@ class JarvisEngine:
         print("[ENGINE] Running system checks...")
 
     def ready(self):
-        provider = self.config.get("provider")
-
-        print(f"\n[PROVIDER] Active Provider: {provider}")
+        print(
+            f"[PROVIDER] Active Provider: {self.provider_manager.get_provider_name()}"
+        )
         print("[JARVIS] System is ONLINE.\n")
 
     def chat_loop(self):
 
-        provider = self.provider_manager.get_provider()
-
         while True:
 
-            message = input("You > ")
+            message = input("You > ").strip()
+
+            if not message:
+                continue
 
             if message.lower() in ["exit", "quit"]:
                 print("Goodbye!")
@@ -78,6 +79,9 @@ class JarvisEngine:
                 print(f"JARVIS > {response}\n")
                 continue
 
-            reply = provider.chat(message)
+            try:
+                reply = self.provider_manager.chat(message)
+                print(f"JARVIS > {reply}\n")
 
-            print(f"JARVIS > {reply}\n")
+            except Exception as e:
+                print(f"[ENGINE ERROR] {e}\n")
