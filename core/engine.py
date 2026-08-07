@@ -43,7 +43,8 @@ class JarvisEngine:
         )
 
     def load_commands(self):
-        self.command_router = CommandRouter()
+        # Pass ProviderManager into the router
+        self.command_router = CommandRouter(self.provider_manager)
         print("[COMMANDS] Command router loaded.")
 
     def initialize_modules(self):
@@ -71,14 +72,17 @@ class JarvisEngine:
                 print("Goodbye!")
                 break
 
+            # Convert text into an Intent
             intent = self.intent_parser.parse(message)
 
+            # Let internal modules try first
             handled, response = self.command_router.process(intent)
 
             if handled:
                 print(f"JARVIS > {response}\n")
                 continue
 
+            # Otherwise send to the active AI provider
             try:
                 reply = self.provider_manager.chat(message)
                 print(f"JARVIS > {reply}\n")

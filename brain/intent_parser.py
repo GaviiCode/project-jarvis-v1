@@ -64,6 +64,69 @@ class IntentParser:
             )
 
         # ------------------------
+        # SWITCH PROVIDER
+        # ------------------------
+        if lower.startswith(("use ", "switch to ")):
+
+            if "gemini" in lower:
+                return Intent(
+                    intent="switch_provider",
+                    entities={
+                        "provider": "gemini"
+                    }
+                )
+
+            if "ollama" in lower:
+                return Intent(
+                    intent="switch_provider",
+                    entities={
+                        "provider": "ollama"
+                    }
+                )
+
+        # ------------------------
+        # CURRENT PROVIDER
+        # ------------------------
+        if lower in (
+            "current provider",
+            "which provider",
+            "what provider",
+            "what provider are you using",
+            "which model are you using"
+        ):
+            return Intent(
+                intent="current_provider",
+                entities={}
+            )
+
+        # ------------------------
+        # LIST PROVIDERS
+        # ------------------------
+        if lower in (
+            "list providers",
+            "available providers",
+            "show providers"
+        ):
+            return Intent(
+                intent="list_providers",
+                entities={}
+            )
+
+        # ------------------------
+        # AUTO MODE
+        # ------------------------
+        if lower in (
+            "enable auto mode",
+            "automatic mode",
+            "auto provider",
+            "auto switch"
+        ):
+            return Intent(
+                intent="auto_provider",
+                entities={}
+            )
+
+        # ------------------------
         # DEFAULT CHAT
         # ------------------------
         return Intent(

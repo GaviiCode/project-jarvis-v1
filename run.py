@@ -1,25 +1,18 @@
 from core.engine import JarvisEngine
+from ui.app import start_ui
 
 
 def main():
+
     print("=" * 40)
     print("        PROJECT JARVIS")
     print("=" * 40)
 
     engine = JarvisEngine()
+
     engine.start()
 
-    print("\nType 'exit' to quit.\n")
-
-    while True:
-        message = input("You > ")
-
-        if message.lower() == "exit":
-            print("\n[JARVIS] Shutting down...")
-            break
-
-        response = engine.chat(message)
-        print(f"Jarvis > {response}")
+    start_ui(engine)
 
 
 if __name__ == "__main__":
