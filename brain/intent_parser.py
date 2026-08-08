@@ -64,11 +64,83 @@ class IntentParser:
             )
 
         # ------------------------
+        # CURRENT MODEL
+        # ------------------------
+        if lower in (
+            "current model",
+            "current model?",
+            "which model",
+            "which model?",
+            "what model",
+            "what model?",
+            "what model are you using",
+            "which model are you using",
+            "what ai model are you using"
+        ):
+            return Intent(
+                intent="current_model",
+                entities={}
+            )
+
+        # ------------------------
+        # LIST MODELS
+        # ------------------------
+        if lower in (
+            "list models",
+            "available models",
+            "show models",
+            "what models do you have",
+            "what models are available"
+        ):
+            return Intent(
+                intent="list_models",
+                entities={}
+            )
+
+        # ------------------------
+        # SWITCH MODEL
+        # ------------------------
+        if lower.startswith((
+            "use model ",
+            "switch model to ",
+            "switch to model "
+        )):
+
+            if lower.startswith("use model "):
+
+                model_name = message[
+                    len("use model "):
+                ].strip()
+
+            elif lower.startswith("switch model to "):
+
+                model_name = message[
+                    len("switch model to "):
+                ].strip()
+
+            else:
+
+                model_name = message[
+                    len("switch to model "):
+                ].strip()
+
+            return Intent(
+                intent="switch_model",
+                entities={
+                    "model": model_name
+                }
+            )
+
+        # ------------------------
         # SWITCH PROVIDER
         # ------------------------
-        if lower.startswith(("use ", "switch to ")):
+        if lower.startswith((
+            "use ",
+            "switch to "
+        )):
 
             if "gemini" in lower:
+
                 return Intent(
                     intent="switch_provider",
                     entities={
@@ -77,6 +149,7 @@ class IntentParser:
                 )
 
             if "ollama" in lower:
+
                 return Intent(
                     intent="switch_provider",
                     entities={
@@ -91,8 +164,7 @@ class IntentParser:
             "current provider",
             "which provider",
             "what provider",
-            "what provider are you using",
-            "which model are you using"
+            "what provider are you using"
         ):
             return Intent(
                 intent="current_provider",
