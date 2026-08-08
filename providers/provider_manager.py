@@ -45,6 +45,19 @@ class ProviderManager:
             "fallback"
         )
 
+        # Safety check
+        if self.primary_name not in self.providers:
+            raise ValueError(
+                f"Unknown primary provider: "
+                f"{self.primary_name}"
+            )
+
+        if self.fallback_name not in self.providers:
+            raise ValueError(
+                f"Unknown fallback provider: "
+                f"{self.fallback_name}"
+            )
+
         self.primary_provider = self.providers[
             self.primary_name
         ]
@@ -57,12 +70,10 @@ class ProviderManager:
         # Current Active Provider
         # ==================================================
 
-        self.active_provider = (
-            self.primary_provider
-        )
+        self.active_provider = self.primary_provider
 
         # False = Automatic Mode
-        # True = Manual Mode
+        # True  = Manual Mode
         self.manual_mode = False
 
         print(
@@ -105,6 +116,15 @@ class ProviderManager:
             self.providers.keys()
         )
 
+    # --------------------------------------------------
+
+    def get_mode(self):
+
+        if self.manual_mode:
+            return "manual"
+
+        return "auto"
+
     # ==================================================
     # Manual Provider Switching
     # ==================================================
@@ -114,11 +134,15 @@ class ProviderManager:
         provider_name
     ):
 
-        provider_name = provider_name.lower()
+        provider_name = (
+            provider_name
+            .strip()
+            .lower()
+        )
 
         if provider_name not in self.providers:
 
-            raise Exception(
+            raise ValueError(
                 f"Unknown provider: "
                 f"{provider_name}"
             )
@@ -130,9 +154,11 @@ class ProviderManager:
         self.manual_mode = True
 
         print(
-            f"[PROVIDER] Manual provider selected: "
-            f"{provider_name}"
+            f"[PROVIDER] Manual provider "
+            f"selected: {provider_name}"
         )
+
+        return self.active_provider
 
     # ==================================================
     # Automatic Mode
@@ -142,10 +168,29 @@ class ProviderManager:
 
         self.manual_mode = False
 
+        # Always begin automatic mode from
+        # the configured primary provider.
+
+        self.active_provider = (
+            self.primary_provider
+        )
+
         print(
             "[PROVIDER] Automatic provider "
             "switching enabled."
         )
+
+        print(
+            f"[PROVIDER] Primary provider: "
+            f"{self.primary_name}"
+        )
+
+        print(
+            f"[PROVIDER] Fallback provider: "
+            f"{self.fallback_name}"
+        )
+
+        return self.active_provider
 
     # ==================================================
     # Internal Provider Switching
@@ -194,9 +239,9 @@ class ProviderManager:
         message
     ):
 
-        # --------------------------------------------------
+        # ==================================================
         # MANUAL MODE
-        # --------------------------------------------------
+        # ==================================================
 
         if self.manual_mode:
 
@@ -209,9 +254,9 @@ class ProviderManager:
                 message
             )
 
-        # --------------------------------------------------
+        # ==================================================
         # AUTO MODE
-        # --------------------------------------------------
+        # ==================================================
 
         self.switch_to_primary()
 
@@ -226,7 +271,7 @@ class ProviderManager:
                 message
             )
 
-        except Exception as e:
+        except Exception as primary_error:
 
             print(
                 f"[PROVIDER] "
@@ -235,12 +280,12 @@ class ProviderManager:
             )
 
             print(
-                f"[ERROR] {e}"
+                f"[ERROR] {primary_error}"
             )
 
-            # ----------------------------------------------
+            # ==================================================
             # FALLBACK
-            # ----------------------------------------------
+            # ==================================================
 
             print(
                 "[PROVIDER] Falling back..."
@@ -254,7 +299,7 @@ class ProviderManager:
                     message
                 )
 
-            except Exception as e:
+            except Exception as fallback_error:
 
                 print(
                     f"[PROVIDER] "
@@ -263,12 +308,12 @@ class ProviderManager:
                 )
 
                 print(
-                    f"[ERROR] {e}"
+                    f"[ERROR] {fallback_error}"
                 )
 
                 raise Exception(
                     "No AI providers are available."
-                )
+                ) from fallback_error
 
     # ==================================================
     # UNIVERSAL STREAMING
@@ -281,17 +326,17 @@ class ProviderManager:
         """
         Universal JARVIS streaming interface.
 
-        The ProviderManager does NOT care how a provider
-        streams internally.
+        The ProviderManager does not care how an
+        individual provider streams internally.
 
-        Every provider is responsible for converting its
-        native streaming response into the JARVIS
-        StreamChunk format.
+        Every provider converts its native streaming
+        response into the universal JARVIS StreamChunk
+        format.
         """
 
-        # --------------------------------------------------
+        # ==================================================
         # MANUAL MODE
-        # --------------------------------------------------
+        # ==================================================
 
         if self.manual_mode:
 
@@ -306,9 +351,9 @@ class ProviderManager:
 
             return
 
-        # --------------------------------------------------
+        # ==================================================
         # AUTO MODE
-        # --------------------------------------------------
+        # ==================================================
 
         self.switch_to_primary()
 
@@ -324,7 +369,9 @@ class ProviderManager:
                 message
             )
 
-        except Exception as e:
+            return
+
+        except Exception as primary_error:
 
             print(
                 f"[PROVIDER] "
@@ -333,12 +380,12 @@ class ProviderManager:
             )
 
             print(
-                f"[ERROR] {e}"
+                f"[ERROR] {primary_error}"
             )
 
-            # ----------------------------------------------
+            # ==================================================
             # FALLBACK
-            # ----------------------------------------------
+            # ==================================================
 
             print(
                 "[PROVIDER] Falling back..."
@@ -352,7 +399,9 @@ class ProviderManager:
                     message
                 )
 
-            except Exception as e:
+                return
+
+            except Exception as fallback_error:
 
                 print(
                     f"[PROVIDER] "
@@ -361,12 +410,12 @@ class ProviderManager:
                 )
 
                 print(
-                    f"[ERROR] {e}"
+                    f"[ERROR] {fallback_error}"
                 )
 
                 raise Exception(
                     "No AI providers are available."
-                )
+                ) from fallback_error
 
     # ==================================================
     # CURRENT PROVIDER MODEL
@@ -385,5 +434,9 @@ class ProviderManager:
         return {
             "provider": self.get_provider_name(),
             "model": self.get_model(),
-            "manual_mode": self.manual_mode
+            "manual_mode": self.manual_mode,
+            "mode": self.get_mode(),
+            "primary": self.primary_name,
+            "fallback": self.fallback_name,
+            "available_providers": self.list_providers(),
         }
