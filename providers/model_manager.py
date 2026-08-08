@@ -42,7 +42,7 @@ class ModelManager:
         }
 
     # ==================================================
-    # List Models For Current Provider
+    # List Current Provider Models
     # ==================================================
 
     def list_models(self):
@@ -52,7 +52,7 @@ class ModelManager:
         return provider.list_models()
 
     # ==================================================
-    # List Models For All Providers
+    # List All Provider Models
     # ==================================================
 
     def list_all_models(self):
@@ -84,9 +84,9 @@ class ModelManager:
 
     def model_exists(self, model_name):
 
-        available_models = self.list_models()
+        provider = self.provider_manager.get_provider()
 
-        return model_name in available_models
+        return provider.model_exists(model_name)
 
     # ==================================================
     # Change Model
@@ -94,39 +94,19 @@ class ModelManager:
 
     def set_model(self, model_name):
 
+        if not model_name:
+            raise ValueError(
+                "Model name cannot be empty."
+            )
+
         provider = self.provider_manager.get_provider()
 
-        provider_name = provider.get_name().lower()
+        if not provider.model_exists(model_name):
 
-        # ----------------------------
-        # Ollama Validation
-        # ----------------------------
-
-        if provider_name == "ollama":
-
-            if not provider.model_exists(model_name):
-
-                raise ValueError(
-                    f"Model '{model_name}' is not "
-                    f"installed in Ollama."
-                )
-
-        # ----------------------------
-        # Gemini Validation
-        # ----------------------------
-
-        if provider_name == "gemini":
-
-            if not provider.model_exists(model_name):
-
-                raise ValueError(
-                    f"Model '{model_name}' is not "
-                    f"available for Gemini."
-                )
-
-        # ----------------------------
-        # Apply Model
-        # ----------------------------
+            raise ValueError(
+                f"Model '{model_name}' is not available "
+                f"for {provider.get_name()}."
+            )
 
         provider.set_model(model_name)
 
