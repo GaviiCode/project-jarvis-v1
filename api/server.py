@@ -6,9 +6,9 @@ from pydantic import BaseModel
 from providers.provider_manager import ProviderManager
 
 
-# ==================================================
+# ============================================================
 # JARVIS API
-# ==================================================
+# ============================================================
 
 app = FastAPI(
     title="JARVIS API",
@@ -16,14 +16,15 @@ app = FastAPI(
 )
 
 
-# ==================================================
+# ============================================================
 # CORS
-# ==================================================
+# ============================================================
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:8080",
+        "http://localhost:8081",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -31,16 +32,16 @@ app.add_middleware(
 )
 
 
-# ==================================================
+# ============================================================
 # PROVIDER MANAGER
-# ==================================================
+# ============================================================
 
 provider_manager = ProviderManager()
 
 
-# ==================================================
+# ============================================================
 # REQUEST MODELS
-# ==================================================
+# ============================================================
 
 class ChatRequest(BaseModel):
     message: str
@@ -50,9 +51,9 @@ class ProviderRequest(BaseModel):
     provider: str
 
 
-# ==================================================
+# ============================================================
 # HEALTH CHECK
-# ==================================================
+# ============================================================
 
 @app.get("/health")
 def health():
@@ -64,13 +65,15 @@ def health():
         "provider": status["provider"],
         "model": status["model"],
         "mode": status["mode"],
+        "primary": status["primary"],
+        "fallback": status["fallback"],
         "providers": status["available_providers"],
     }
 
 
-# ==================================================
+# ============================================================
 # PROVIDER STATUS
-# ==================================================
+# ============================================================
 
 @app.get("/provider")
 def get_provider():
@@ -87,9 +90,9 @@ def get_provider():
     }
 
 
-# ==================================================
+# ============================================================
 # MANUAL PROVIDER SWITCH
-# ==================================================
+# ============================================================
 
 @app.post("/provider")
 def set_provider(request: ProviderRequest):
@@ -106,9 +109,9 @@ def set_provider(request: ProviderRequest):
     }
 
 
-# ==================================================
+# ============================================================
 # ENABLE AUTOMATIC MODE
-# ==================================================
+# ============================================================
 
 @app.post("/provider/auto")
 def enable_auto_mode():
@@ -125,54 +128,108 @@ def enable_auto_mode():
     }
 
 
-# ==================================================
+# ============================================================
 # STREAMING CHAT
-# ==================================================
+# ============================================================
 
 @app.post("/chat")
 def chat(request: ChatRequest):
 
-    if not request.message.strip():
+    message = request.message.strip()
 
+    if not message:
         return {
-            "error": "Message cannot be empty."
+            "success": False,
+            "error": "Message cannot be empty.",
         }
 
     def generate():
 
         try:
 
-            for chunk in provider_manager.stream(
-                request.message
-            ):
+            print()
+            print("=" * 60)
+            print("[JARVIS] New request")
+            print(f"[JARVIS] Message: {message}")
+            print("=" * 60)
+
+            # ------------------------------------------------
+            # STREAM RESPONSE
+            # ------------------------------------------------
+
+            for chunk in provider_manager.stream(message):
 
                 if chunk is None:
                     continue
 
-                text = getattr(
-                    chunk,
-                    "text",
-                    None
-                )
+                # --------------------------------------------
+                # Different providers can return different
+                # chunk formats.
+                # --------------------------------------------
+
+                if isinstance(chunk, str):
+
+                    text = chunk
+
+                else:
+
+                    text = getattr(
+                        chunk,
+                        "text",
+                        None,
+                    )
 
                 if text:
+
+                    print(
+                        text,
+                        end="",
+                        flush=True,
+                    )
+
                     yield text
+
+            print()
+            print("=" * 60)
+            print("[JARVIS] Response completed")
+            print("=" * 60)
 
         except Exception as e:
 
-            print(
-                f"[API ERROR] {e}"
-            )
+            print()
+            print("=" * 60)
+            print("[API ERROR]")
+            print(str(e))
+            print("=" * 60)
 
-            yield (
-                f"\n[JARVIS ERROR: {e}]"
-            )
+            yield f"\n[JARVIS ERROR: {e}]"
 
     return StreamingResponse(
         generate(),
-        media_type="text/plain",
+        media_type="text/plain; charset=utf-8",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
         },
     )
+
+
+# ============================================================
+# ROOT
+# ============================================================
+
+@app.get("/")
+def root():
+
+    return {
+        "name": "PROJECT JARVIS",
+        "status": "online",
+        "api": "1.0.0",
+        "endpoints": [
+            "/health",
+            "/provider",
+            "/provider/auto",
+            "/chat",
+        ],
+    }
