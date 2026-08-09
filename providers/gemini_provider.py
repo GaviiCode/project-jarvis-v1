@@ -1,4 +1,5 @@
 import os
+import re
 
 from dotenv import load_dotenv
 from google import genai
@@ -81,9 +82,15 @@ class GeminiProvider(BaseProvider):
         message: str
     ):
         """
-        Convert Gemini's native streaming
-        response into the universal JARVIS
-        StreamChunk format.
+        Gemini native streaming -> JARVIS StreamChunk.
+
+        Gemini does not necessarily send tiny word-sized
+        chunks. A single Gemini chunk can contain several
+        words or even a sentence.
+
+        To keep the JARVIS GUI visually streaming smoothly,
+        each Gemini chunk is divided into smaller pieces
+        before being yielded.
         """
 
         try:
@@ -108,18 +115,48 @@ class GeminiProvider(BaseProvider):
                     None
                 )
 
-                if text:
+                if not text:
+                    continue
+
+                # --------------------------------------------------
+                # Split Gemini's larger chunks into smaller pieces.
+                #
+                # We preserve whitespace so words don't get joined.
+                #
+                # Example:
+                #
+                # "Hello, how are you today?"
+                #
+                # becomes approximately:
+                #
+                # "Hello,"
+                # " "
+                # "how"
+                # " "
+                # "are"
+                # ...
+                # --------------------------------------------------
+
+                pieces = re.findall(
+                    r"\S+\s*",
+                    text
+                )
+
+                for piece in pieces:
+
+                    if not piece:
+                        continue
 
                     yield StreamChunk(
-                        text=text,
+                        text=piece,
                         finished=False,
                         provider=self.get_name(),
                         model=self.get_model()
                     )
 
-            # ------------------------------------------
-            # Final universal chunk
-            # ------------------------------------------
+            # --------------------------------------------------
+            # Explicit final universal chunk
+            # --------------------------------------------------
 
             yield StreamChunk(
                 text="",
@@ -210,6 +247,7 @@ class GeminiProvider(BaseProvider):
                     continue
 
                 # Gemini API may return names such as:
+                #
                 # models/gemini-2.5-flash
 
                 if name.startswith(

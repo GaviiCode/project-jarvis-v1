@@ -1,3 +1,6 @@
+import re
+import time
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -20,45 +23,16 @@ app = FastAPI(
 # CORS
 # ============================================================
 
-# The GUI can currently be opened using either:
-#
-#   http://127.0.0.1:8080
-#   http://localhost:8080
-#
-# We explicitly allow both.
-#
-# This is important because:
-#
-#   localhost
-#
-# and
-#
-#   127.0.0.1
-#
-# are different browser origins.
-
-ALLOWED_ORIGINS = [
-    "http://127.0.0.1:8080",
-    "http://localhost:8080",
-
-    # Possible Vite development ports
-    "http://127.0.0.1:8081",
-    "http://localhost:8081",
-
-    "http://127.0.0.1:5173",
-    "http://localhost:5173",
-]
-
-
 app.add_middleware(
     CORSMiddleware,
-
-    allow_origins=ALLOWED_ORIGINS,
-
+    allow_origins=[
+        "http://localhost:8080",
+        "http://localhost:8081",
+        "http://127.0.0.1:8080",
+        "http://127.0.0.1:8081",
+    ],
     allow_credentials=True,
-
     allow_methods=["*"],
-
     allow_headers=["*"],
 )
 
@@ -160,6 +134,55 @@ def enable_auto_mode():
 
 
 # ============================================================
+# MICRO STREAMING
+# ============================================================
+
+def micro_stream(text: str):
+    """
+    Break large provider chunks into smaller pieces.
+
+    Gemini may return several words or an entire sentence
+    in one streaming chunk.
+
+    Ollama may already return smaller chunks.
+
+    This function makes both providers behave more
+    consistently in the JARVIS GUI.
+    """
+
+    if not text:
+        return
+
+    # --------------------------------------------------------
+    # Split text into words while preserving whitespace.
+    # --------------------------------------------------------
+
+    pieces = re.findall(
+        r"\S+\s*",
+        text,
+    )
+
+    for piece in pieces:
+
+        if not piece:
+            continue
+
+        yield piece
+
+        # ----------------------------------------------------
+        # Small visual pacing delay.
+        #
+        # 0.015 = fast
+        # 0.025 = medium
+        # 0.040 = slower
+        #
+        # Start with 0.015.
+        # ----------------------------------------------------
+
+        time.sleep(0.22)
+
+
+# ============================================================
 # STREAMING CHAT
 # ============================================================
 
@@ -169,6 +192,7 @@ def chat(request: ChatRequest):
     message = request.message.strip()
 
     if not message:
+
         return {
             "success": False,
             "error": "Message cannot be empty.",
@@ -185,7 +209,7 @@ def chat(request: ChatRequest):
             print("=" * 60)
 
             # ------------------------------------------------
-            # STREAM RESPONSE
+            # GET UNIVERSAL STREAM FROM PROVIDER MANAGER
             # ------------------------------------------------
 
             for chunk in provider_manager.stream(message):
@@ -194,7 +218,7 @@ def chat(request: ChatRequest):
                     continue
 
                 # ------------------------------------------------
-                # Providers can return different chunk formats.
+                # UNIVERSAL STREAMCHUNK
                 # ------------------------------------------------
 
                 if isinstance(chunk, str):
@@ -209,15 +233,25 @@ def chat(request: ChatRequest):
                         None,
                     )
 
-                if text:
+                if not text:
+                    continue
+
+                # ------------------------------------------------
+                # MICRO STREAM
+                #
+                # Convert large Gemini/Ollama chunks into
+                # smaller word-sized pieces.
+                # ------------------------------------------------
+
+                for piece in micro_stream(text):
 
                     print(
-                        text,
+                        piece,
                         end="",
                         flush=True,
                     )
 
-                    yield text
+                    yield piece
 
             print()
             print("=" * 60)
@@ -233,6 +267,10 @@ def chat(request: ChatRequest):
             print("=" * 60)
 
             yield f"\n[JARVIS ERROR: {e}]"
+
+    # ========================================================
+    # STREAMING RESPONSE
+    # ========================================================
 
     return StreamingResponse(
         generate(),
