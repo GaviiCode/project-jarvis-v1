@@ -20,14 +20,45 @@ app = FastAPI(
 # CORS
 # ============================================================
 
+# The GUI can currently be opened using either:
+#
+#   http://127.0.0.1:8080
+#   http://localhost:8080
+#
+# We explicitly allow both.
+#
+# This is important because:
+#
+#   localhost
+#
+# and
+#
+#   127.0.0.1
+#
+# are different browser origins.
+
+ALLOWED_ORIGINS = [
+    "http://127.0.0.1:8080",
+    "http://localhost:8080",
+
+    # Possible Vite development ports
+    "http://127.0.0.1:8081",
+    "http://localhost:8081",
+
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:8080",
-        "http://localhost:8081",
-    ],
+
+    allow_origins=ALLOWED_ORIGINS,
+
     allow_credentials=True,
+
     allow_methods=["*"],
+
     allow_headers=["*"],
 )
 
@@ -162,10 +193,9 @@ def chat(request: ChatRequest):
                 if chunk is None:
                     continue
 
-                # --------------------------------------------
-                # Different providers can return different
-                # chunk formats.
-                # --------------------------------------------
+                # ------------------------------------------------
+                # Providers can return different chunk formats.
+                # ------------------------------------------------
 
                 if isinstance(chunk, str):
 
