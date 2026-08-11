@@ -1,7 +1,7 @@
 import re
 import time
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -102,16 +102,36 @@ def get_provider():
 @app.post("/provider")
 def set_provider(request: ProviderRequest):
 
-    provider = provider_manager.set_provider(
-        request.provider
-    )
+    try:
 
-    return {
-        "success": True,
-        "provider": provider.get_name(),
-        "model": provider.get_model(),
-        "mode": "manual",
-    }
+        provider = provider_manager.set_provider(
+            request.provider
+        )
+
+        return {
+            "success": True,
+            "provider": provider.get_name(),
+            "model": provider.get_model(),
+            "mode": "manual",
+        }
+
+    except ValueError as e:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(e),
+        )
+
+    except Exception as e:
+
+        print(
+            f"[API] Provider switch error: {e}"
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e),
+        )
 
 
 # ============================================================
@@ -121,16 +141,31 @@ def set_provider(request: ProviderRequest):
 @app.post("/provider/auto")
 def enable_auto_mode():
 
-    provider = provider_manager.enable_auto_mode()
+    try:
 
-    return {
-        "success": True,
-        "provider": provider.get_name(),
-        "model": provider.get_model(),
-        "mode": "auto",
-        "primary": provider_manager.primary_name,
-        "fallback": provider_manager.fallback_name,
-    }
+        provider = (
+            provider_manager.enable_auto_mode()
+        )
+
+        return {
+            "success": True,
+            "provider": provider.get_name(),
+            "model": provider.get_model(),
+            "mode": "auto",
+            "primary": provider_manager.primary_name,
+            "fallback": provider_manager.fallback_name,
+        }
+
+    except Exception as e:
+
+        print(
+            f"[API] Auto mode error: {e}"
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e),
+        )
 
 
 # ============================================================
@@ -138,24 +173,15 @@ def enable_auto_mode():
 # ============================================================
 
 def micro_stream(text: str):
+
     """
     Break large provider chunks into smaller pieces.
 
-    Gemini may return several words or an entire sentence
-    in one streaming chunk.
-
-    Ollama may already return smaller chunks.
-
-    This function makes both providers behave more
-    consistently in the JARVIS GUI.
+    Whitespace is preserved so words do not get joined.
     """
 
     if not text:
         return
-
-    # --------------------------------------------------------
-    # Split text into words while preserving whitespace.
-    # --------------------------------------------------------
 
     pieces = re.findall(
         r"\S+\s*",
@@ -169,16 +195,7 @@ def micro_stream(text: str):
 
         yield piece
 
-        # ----------------------------------------------------
         # Small visual pacing delay.
-        #
-        # 0.015 = fast
-        # 0.025 = medium
-        # 0.040 = slower
-        #
-        # Start with 0.015.
-        # ----------------------------------------------------
-
         time.sleep(0.22)
 
 
@@ -205,20 +222,39 @@ def chat(request: ChatRequest):
             print()
             print("=" * 60)
             print("[JARVIS] New request")
-            print(f"[JARVIS] Message: {message}")
+            print(
+                f"[JARVIS] Message: {message}"
+            )
             print("=" * 60)
 
+            print(
+                f"[JARVIS] Provider: "
+                f"{provider_manager.get_provider_name()}"
+            )
+
+            print(
+                f"[JARVIS] Model: "
+                f"{provider_manager.get_model()}"
+            )
+
+            print(
+                f"[JARVIS] Mode: "
+                f"{provider_manager.get_mode()}"
+            )
+
             # ------------------------------------------------
-            # GET UNIVERSAL STREAM FROM PROVIDER MANAGER
+            # UNIVERSAL PROVIDER STREAM
             # ------------------------------------------------
 
-            for chunk in provider_manager.stream(message):
+            for chunk in provider_manager.stream(
+                message
+            ):
 
                 if chunk is None:
                     continue
 
                 # ------------------------------------------------
-                # UNIVERSAL STREAMCHUNK
+                # Universal StreamChunk
                 # ------------------------------------------------
 
                 if isinstance(chunk, str):
@@ -238,12 +274,11 @@ def chat(request: ChatRequest):
 
                 # ------------------------------------------------
                 # MICRO STREAM
-                #
-                # Convert large Gemini/Ollama chunks into
-                # smaller word-sized pieces.
                 # ------------------------------------------------
 
-                for piece in micro_stream(text):
+                for piece in micro_stream(
+                    text
+                ):
 
                     print(
                         piece,
@@ -255,7 +290,21 @@ def chat(request: ChatRequest):
 
             print()
             print("=" * 60)
-            print("[JARVIS] Response completed")
+
+            print(
+                "[JARVIS] Response completed"
+            )
+
+            print(
+                f"[JARVIS] Active provider: "
+                f"{provider_manager.get_provider_name()}"
+            )
+
+            print(
+                f"[JARVIS] Active model: "
+                f"{provider_manager.get_model()}"
+            )
+
             print("=" * 60)
 
         except Exception as e:
@@ -266,11 +315,9 @@ def chat(request: ChatRequest):
             print(str(e))
             print("=" * 60)
 
-            yield f"\n[JARVIS ERROR: {e}]"
-
-    # ========================================================
-    # STREAMING RESPONSE
-    # ========================================================
+            yield (
+                f"\n[JARVIS ERROR: {e}]"
+            )
 
     return StreamingResponse(
         generate(),
