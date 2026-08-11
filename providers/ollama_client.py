@@ -54,13 +54,14 @@ class OllamaClient:
         message
     ):
         """
-        Stream raw Ollama text chunks.
+        Stream Ollama text chunks.
 
-        This method knows about Ollama's native
-        response format.
+        Ollama can split a response at arbitrary positions.
+        A chunk may contain a word, part of a word, whitespace,
+        punctuation, or several words.
 
-        The provider layer converts these chunks
-        into JARVIS StreamChunk objects.
+        We therefore preserve the original Ollama text exactly
+        and do NOT strip whitespace from individual chunks.
         """
 
         print("[OLLAMA] Starting streaming...")
@@ -85,8 +86,14 @@ class OllamaClient:
 
             content = ""
 
+            # --------------------------------------------------
             # Current Ollama Python SDK response
-            if hasattr(chunk, "message"):
+            # --------------------------------------------------
+
+            if hasattr(
+                chunk,
+                "message"
+            ):
 
                 message_object = chunk.message
 
@@ -94,13 +101,20 @@ class OllamaClient:
                     message_object,
                     "content"
                 ):
+
                     content = (
                         message_object.content
                         or ""
                     )
 
+            # --------------------------------------------------
             # Compatibility with dictionary responses
-            elif isinstance(chunk, dict):
+            # --------------------------------------------------
+
+            elif isinstance(
+                chunk,
+                dict
+            ):
 
                 message_data = chunk.get(
                     "message",
@@ -111,6 +125,7 @@ class OllamaClient:
                     message_data,
                     dict
                 ):
+
                     content = (
                         message_data.get(
                             "content",
@@ -118,6 +133,17 @@ class OllamaClient:
                         )
                         or ""
                     )
+
+            # --------------------------------------------------
+            # IMPORTANT
+            #
+            # Do NOT call:
+            #
+            # content.strip()
+            #
+            # because that removes spaces which may be required
+            # between streamed chunks.
+            # --------------------------------------------------
 
             if content:
 

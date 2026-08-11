@@ -1,5 +1,4 @@
 import re
-import time
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -57,7 +56,7 @@ class ProviderRequest(BaseModel):
 
 
 # ============================================================
-# HEALTH CHECK
+# HEALTH
 # ============================================================
 
 @app.get("/health")
@@ -135,7 +134,7 @@ def set_provider(request: ProviderRequest):
 
 
 # ============================================================
-# ENABLE AUTOMATIC MODE
+# AUTO MODE
 # ============================================================
 
 @app.post("/provider/auto")
@@ -169,37 +168,6 @@ def enable_auto_mode():
 
 
 # ============================================================
-# MICRO STREAMING
-# ============================================================
-
-def micro_stream(text: str):
-
-    """
-    Break large provider chunks into smaller pieces.
-
-    Whitespace is preserved so words do not get joined.
-    """
-
-    if not text:
-        return
-
-    pieces = re.findall(
-        r"\S+\s*",
-        text,
-    )
-
-    for piece in pieces:
-
-        if not piece:
-            continue
-
-        yield piece
-
-        # Small visual pacing delay.
-        time.sleep(0.22)
-
-
-# ============================================================
 # STREAMING CHAT
 # ============================================================
 
@@ -227,24 +195,40 @@ def chat(request: ChatRequest):
             )
             print("=" * 60)
 
+            provider_name = (
+                provider_manager.get_provider_name()
+            )
+
+            model_name = (
+                provider_manager.get_model()
+            )
+
+            mode = (
+                provider_manager.get_mode()
+            )
+
             print(
                 f"[JARVIS] Provider: "
-                f"{provider_manager.get_provider_name()}"
+                f"{provider_name}"
             )
 
             print(
                 f"[JARVIS] Model: "
-                f"{provider_manager.get_model()}"
+                f"{model_name}"
             )
 
             print(
                 f"[JARVIS] Mode: "
-                f"{provider_manager.get_mode()}"
+                f"{mode}"
             )
 
-            # ------------------------------------------------
-            # UNIVERSAL PROVIDER STREAM
-            # ------------------------------------------------
+            # ====================================================
+            # DIRECT UNIVERSAL STREAM
+            #
+            # DO NOT split, trim, strip, or reconstruct chunks.
+            #
+            # The providers already produce the correct text.
+            # ====================================================
 
             for chunk in provider_manager.stream(
                 message
@@ -253,10 +237,7 @@ def chat(request: ChatRequest):
                 if chunk is None:
                     continue
 
-                # ------------------------------------------------
-                # Universal StreamChunk
-                # ------------------------------------------------
-
+                # StreamChunk
                 if isinstance(chunk, str):
 
                     text = chunk
@@ -273,20 +254,25 @@ def chat(request: ChatRequest):
                     continue
 
                 # ------------------------------------------------
-                # MICRO STREAM
+                # IMPORTANT:
+                #
+                # Do NOT use:
+                #
+                # text.strip()
+                # text.split()
+                # re.findall()
+                # " ".join(...)
+                #
+                # because whitespace is meaningful in streaming.
                 # ------------------------------------------------
 
-                for piece in micro_stream(
-                    text
-                ):
+                print(
+                    repr(text),
+                    end="",
+                    flush=True,
+                )
 
-                    print(
-                        piece,
-                        end="",
-                        flush=True,
-                    )
-
-                    yield piece
+                yield text
 
             print()
             print("=" * 60)
