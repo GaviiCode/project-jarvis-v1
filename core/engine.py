@@ -4,88 +4,474 @@ from commands.command_router import CommandRouter
 from core.config import Config
 from core.logger import Logger
 
+from voice.microphone import MicrophoneManager
+from voice.audio import AudioNormalizer
+from voice.vad import VoiceActivityDetector
+from voice.speech_capture import SpeechCapture
+from voice.stt import SpeechToText
+from voice.voice_engine import VoiceEngine
+
 
 class JarvisEngine:
     """
-    The central engine of Project JARVIS.
+    Central engine of Project JARVIS.
+
+    Input flow:
+
+        Microphone
+            ↓
+        AudioNormalizer
+            ↓
+        VoiceActivityDetector
+            ↓
+        SpeechCapture
+            ↓
+        Whisper STT
+            ↓
+        IntentParser
+            ↓
+        CommandRouter
+            ↓
+        Gemini / Ollama
     """
 
     def __init__(self):
+
         self.config = None
         self.logger = None
+
         self.provider_manager = None
         self.command_router = None
         self.intent_parser = IntentParser()
 
+        self.voice_engine = None
+
+        self.running = False
+
+    # ============================================================
+    # START
+    # ============================================================
+
     def start(self):
-        print("[ENGINE] Initializing Jarvis Engine...\n")
+
+        print()
+        print("================================")
+        print("       PROJECT JARVIS")
+        print("================================")
+        print()
 
         self.load_config()
         self.start_logger()
+
         self.load_provider()
         self.load_commands()
+
+        self.initialize_voice()
         self.initialize_modules()
+
         self.system_check()
         self.ready()
-        self.chat_loop()
+
+        self.voice_loop()
+
+    # ============================================================
+    # CONFIG
+    # ============================================================
 
     def load_config(self):
+
+        print("[ENGINE] Loading configuration...")
+
         self.config = Config()
 
+        print("[ENGINE] Configuration loaded.")
+
+    # ============================================================
+    # LOGGER
+    # ============================================================
+
     def start_logger(self):
+
+        print("[ENGINE] Starting logger...")
+
         self.logger = Logger()
 
+        print("[ENGINE] Logger ready.")
+
+    # ============================================================
+    # PROVIDER
+    # ============================================================
+
     def load_provider(self):
+
+        print("[ENGINE] Loading AI providers...")
+
         self.provider_manager = ProviderManager()
 
         print(
-            f"[PROVIDER] Loaded: {self.provider_manager.get_provider_name()}"
+            f"[PROVIDER] Loaded: "
+            f"{self.provider_manager.get_provider_name()}"
         )
+
+    # ============================================================
+    # COMMAND SYSTEM
+    # ============================================================
 
     def load_commands(self):
-        # Pass ProviderManager into the router
-        self.command_router = CommandRouter(self.provider_manager)
+
+        print("[ENGINE] Loading command router...")
+
+        self.command_router = CommandRouter(
+            self.provider_manager
+        )
+
         print("[COMMANDS] Command router loaded.")
 
+    # ============================================================
+    # VOICE SYSTEM
+    # ============================================================
+
+    def initialize_voice(self):
+
+        print()
+        print("[VOICE] Initializing voice system...")
+        print()
+
+        # --------------------------------------------------------
+        # MICROPHONE
+        # --------------------------------------------------------
+
+        microphone = MicrophoneManager()
+
+        active = microphone.get_active_microphone()
+
+        if active is None:
+            raise RuntimeError(
+                "No microphone was found."
+            )
+
+        print(
+            f"[MIC] Using: {active['name']}"
+        )
+
+        # --------------------------------------------------------
+        # AUDIO
+        # --------------------------------------------------------
+
+        audio = AudioNormalizer(
+            microphone
+        )
+
+        print("[AUDIO] Audio pipeline ready.")
+
+        # --------------------------------------------------------
+        # VAD
+        # --------------------------------------------------------
+
+        vad = VoiceActivityDetector()
+
+        # --------------------------------------------------------
+        # SPEECH CAPTURE
+        # --------------------------------------------------------
+
+        capture = SpeechCapture(
+            audio,
+            vad,
+        )
+
+        # --------------------------------------------------------
+        # SPEECH TO TEXT
+        # --------------------------------------------------------
+
+        stt = SpeechToText(
+            model_size="base",
+            device="cpu",
+            compute_type="int8",
+        )
+
+        # --------------------------------------------------------
+        # VOICE ENGINE
+        # --------------------------------------------------------
+
+        self.voice_engine = VoiceEngine(
+            microphone=microphone,
+            audio=audio,
+            vad=vad,
+            capture=capture,
+            stt=stt,
+        )
+
+        print()
+        print("[VOICE] Voice system ready.")
+
+    # ============================================================
+    # OTHER MODULES
+    # ============================================================
+
     def initialize_modules(self):
+
+        print()
         print("[ENGINE] Initializing modules...")
 
+        # Future:
+        #
+        # Vision
+        # Memory
+        # Automation
+        # Wake word
+        # TTS
+        # GUI
+        #
+        # will be initialized here.
+
+        print("[ENGINE] Modules initialized.")
+
+    # ============================================================
+    # SYSTEM CHECK
+    # ============================================================
+
     def system_check(self):
+
+        print()
         print("[ENGINE] Running system checks...")
 
+        if self.provider_manager is None:
+            raise RuntimeError(
+                "ProviderManager is not initialized."
+            )
+
+        if self.command_router is None:
+            raise RuntimeError(
+                "CommandRouter is not initialized."
+            )
+
+        if self.voice_engine is None:
+            raise RuntimeError(
+                "VoiceEngine is not initialized."
+            )
+
+        print("[ENGINE] Provider system: OK")
+        print("[ENGINE] Command system: OK")
+        print("[ENGINE] Voice system: OK")
+
+    # ============================================================
+    # READY
+    # ============================================================
+
     def ready(self):
+
+        print()
+        print("================================")
+        print("       JARVIS IS ONLINE")
+        print("================================")
+        print()
+
         print(
-            f"[PROVIDER] Active Provider: {self.provider_manager.get_provider_name()}"
+            f"[PROVIDER] Active: "
+            f"{self.provider_manager.get_provider_name()}"
         )
-        print("[JARVIS] System is ONLINE.\n")
+
+        print(
+            f"[PROVIDER] Model: "
+            f"{self.provider_manager.get_model()}"
+        )
+
+        print(
+            f"[PROVIDER] Mode: "
+            f"{self.provider_manager.get_mode()}"
+        )
+
+        print()
+        print("[VOICE] Voice input: READY")
+        print("[VAD] Voice detection: READY")
+        print("[STT] Speech recognition: READY")
+        print()
+
+    # ============================================================
+    # TEXT PROCESSING
+    # ============================================================
+
+    def process_message(self, message):
+
+        message = message.strip()
+
+        if not message:
+            return
+
+        print()
+        print("=" * 60)
+        print(f"[JARVIS] Processing: {message}")
+        print("=" * 60)
+
+        # --------------------------------------------------------
+        # EXIT COMMAND
+        # --------------------------------------------------------
+
+        if message.lower() in [
+            "exit",
+            "quit",
+            "shutdown jarvis",
+        ]:
+
+            print("[JARVIS] Shutdown command received.")
+
+            self.running = False
+
+            return
+
+        # --------------------------------------------------------
+        # INTENT PARSER
+        # --------------------------------------------------------
+
+        intent = self.intent_parser.parse(
+            message
+        )
+
+        # --------------------------------------------------------
+        # COMMAND ROUTER
+        # --------------------------------------------------------
+
+        handled, response = (
+            self.command_router.process(intent)
+        )
+
+        if handled:
+
+            print()
+            print(f"[JARVIS] {response}")
+            print()
+
+            return
+
+        # --------------------------------------------------------
+        # AI PROVIDER
+        # --------------------------------------------------------
+
+        try:
+
+            print(
+                f"[PROVIDER] Processing with "
+                f"{self.provider_manager.get_provider_name()}..."
+            )
+
+            reply = self.provider_manager.chat(
+                message
+            )
+
+            print()
+            print("JARVIS >")
+            print(reply)
+            print()
+
+        except Exception as e:
+
+            print()
+            print(
+                f"[ENGINE ERROR] {e}"
+            )
+            print()
+
+    # ============================================================
+    # VOICE CALLBACK
+    # ============================================================
+
+    def handle_voice_command(self, text):
+
+        if not text:
+            return
+
+        print()
+        print("================================")
+        print("       JARVIS VOICE COMMAND")
+        print("================================")
+
+        print(text)
+
+        print("================================")
+
+        self.process_message(text)
+
+    # ============================================================
+    # VOICE LOOP
+    # ============================================================
+
+    def voice_loop(self):
+
+        print()
+        print("================================")
+        print("       VOICE MODE ACTIVE")
+        print("================================")
+        print()
+
+        print("Speak to JARVIS.")
+        print("Say 'exit' or 'quit' to stop.")
+        print("Press Ctrl+C to stop.")
+        print()
+
+        self.running = True
+
+        try:
+
+            while self.running:
+
+                text = self.voice_engine.listen()
+
+                if not text:
+                    continue
+
+                self.handle_voice_command(
+                    text
+                )
+
+        except KeyboardInterrupt:
+
+            print()
+            print("[ENGINE] Keyboard interrupt received.")
+
+        finally:
+
+            self.running = False
+
+            if self.voice_engine:
+
+                self.voice_engine.stop()
+
+            print()
+            print("[JARVIS] System shutting down.")
+            print("[JARVIS] Goodbye.")
+
+    # ============================================================
+    # LEGACY TEXT LOOP
+    # ============================================================
 
     def chat_loop(self):
 
-        while True:
+        """
+        Legacy terminal text mode.
 
-            message = input("You > ").strip()
+        Kept for debugging and development.
+        """
+
+        print()
+        print("[ENGINE] Text mode active.")
+        print()
+
+        self.running = True
+
+        while self.running:
+
+            try:
+
+                message = input("You > ").strip()
+
+            except KeyboardInterrupt:
+
+                print()
+                break
 
             if not message:
                 continue
 
-            if message.lower() in ["exit", "quit"]:
-                print("Goodbye!")
-                break
-
-            # Convert text into an Intent
-            intent = self.intent_parser.parse(message)
-
-            # Let internal modules try first
-            handled, response = self.command_router.process(intent)
-
-            if handled:
-                print(f"JARVIS > {response}\n")
-                continue
-
-            # Otherwise send to the active AI provider
-            try:
-                reply = self.provider_manager.chat(message)
-                print(f"JARVIS > {reply}\n")
-
-            except Exception as e:
-                print(f"[ENGINE ERROR] {e}\n")
+            self.process_message(
+                message
+            )
