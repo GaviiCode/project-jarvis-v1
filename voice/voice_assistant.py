@@ -13,41 +13,89 @@ from commands.command_router import CommandRouter
 
 class VoiceAssistant:
     """
-    Complete JARVIS voice interface.
+    JARVIS Voice Interface.
 
-    Microphone
-        ↓
-    AudioNormalizer
-        ↓
-    Silero VAD
-        ↓
-    SpeechCapture
-        ↓
-    Whisper STT
-        ↓
-    IntentParser / CommandRouter
-        ↓
-    ProviderManager
-        ↓
-    SpeechFormatter
-        ↓
-    Piper TTS
+    Pipeline:
+
+        Microphone
+            ↓
+        AudioNormalizer
+            ↓
+        Silero VAD
+            ↓
+        SpeechCapture
+            ↓
+        Whisper STT
+            ↓
+        IntentParser
+            ↓
+        CommandRouter
+            ↓
+        ProviderManager
+            ↓
+        SpeechFormatter
+            ↓
+        Piper TTS
+
+    The ProviderManager can be supplied externally so
+    the API, GUI and voice system all use the same
+    JARVIS brain.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        provider_manager=None,
+    ):
 
-        print("[VOICE] Initializing voice assistant...")
+        print()
+        print("============================================================")
+        print("[VOICE] Initializing JARVIS voice assistant...")
+        print("============================================================")
+
+        # ==================================================
+        # SHARED PROVIDER MANAGER
+        # ==================================================
+
+        if provider_manager is None:
+
+            print(
+                "[VOICE] No ProviderManager supplied."
+            )
+
+            print(
+                "[VOICE] Creating standalone ProviderManager."
+            )
+
+            self.provider_manager = ProviderManager()
+
+        else:
+
+            print(
+                "[VOICE] Using shared ProviderManager."
+            )
+
+            self.provider_manager = (
+                provider_manager
+            )
 
         # ==================================================
         # MICROPHONE
         # ==================================================
 
+        print()
+        print("[VOICE] Initializing microphone...")
+
         self.microphone = MicrophoneManager()
 
-        active = self.microphone.get_active_microphone()
+        active = (
+            self.microphone.get_active_microphone()
+        )
 
         if active is None:
-            raise RuntimeError("No microphone found.")
+
+            raise RuntimeError(
+                "No microphone found."
+            )
 
         print(
             f"[MIC] Using: {active['name']}"
@@ -57,21 +105,32 @@ class VoiceAssistant:
         # AUDIO
         # ==================================================
 
+        print()
+        print("[VOICE] Initializing audio pipeline...")
+
         self.audio = AudioNormalizer(
             self.microphone
         )
 
-        print("[AUDIO] Audio pipeline ready.")
+        print(
+            "[AUDIO] Audio pipeline ready."
+        )
 
         # ==================================================
         # VAD
         # ==================================================
+
+        print()
+        print("[VOICE] Initializing VAD...")
 
         self.vad = VoiceActivityDetector()
 
         # ==================================================
         # SPEECH CAPTURE
         # ==================================================
+
+        print()
+        print("[VOICE] Initializing speech capture...")
 
         self.capture = SpeechCapture(
             self.audio,
@@ -81,6 +140,9 @@ class VoiceAssistant:
         # ==================================================
         # STT
         # ==================================================
+
+        print()
+        print("[VOICE] Loading speech recognition...")
 
         self.stt = SpeechToText(
             model_size="base",
@@ -92,6 +154,9 @@ class VoiceAssistant:
         # TTS
         # ==================================================
 
+        print()
+        print("[VOICE] Loading text-to-speech...")
+
         self.tts = TextToSpeech(
             provider="offline",
             speed=0.85,
@@ -102,19 +167,16 @@ class VoiceAssistant:
         # SPEECH FORMATTER
         # ==================================================
 
-        self.speech_formatter = SpeechFormatter()
-
-        # ==================================================
-        # JARVIS BRAIN
-        # ==================================================
-
-        print("[BRAIN] Initializing ProviderManager...")
-
-        self.provider_manager = ProviderManager()
+        self.speech_formatter = (
+            SpeechFormatter()
+        )
 
         # ==================================================
         # COMMAND SYSTEM
         # ==================================================
+
+        print()
+        print("[VOICE] Initializing command system...")
 
         self.intent_parser = IntentParser()
 
@@ -129,7 +191,10 @@ class VoiceAssistant:
         self.running = False
 
         print()
-        print("[VOICE] Voice assistant initialized.")
+        print("============================================================")
+        print("[VOICE] JARVIS voice assistant ready.")
+        print("============================================================")
+        print()
 
     # ======================================================
     # LISTEN
@@ -138,14 +203,39 @@ class VoiceAssistant:
     def listen(self):
 
         print()
-        print("[VOICE] Waiting for speech...")
+        print("============================================================")
+        print("[VOICE] LISTENING")
+        print("============================================================")
+        print(
+            "[VOICE] Speak now..."
+        )
 
-        speech = self.capture.listen()
+        try:
+
+            speech = self.capture.listen()
+
+        except Exception as e:
+
+            print(
+                f"[VOICE ERROR] Speech capture failed: {e}"
+            )
+
+            raise
 
         if speech is None:
+
+            print(
+                "[VOICE] Speech capture returned None."
+            )
+
             return None
 
         if len(speech) == 0:
+
+            print(
+                "[VOICE] Speech capture returned empty audio."
+            )
+
             return None
 
         print(
@@ -154,74 +244,121 @@ class VoiceAssistant:
             f"({len(speech) / 16000:.2f} seconds)"
         )
 
-        # --------------------------------------------------
+        # ==================================================
         # STT
-        # --------------------------------------------------
+        # ==================================================
 
-        print("[STT] Transcribing...")
-
-        text = self.stt.transcribe(
-            speech
+        print()
+        print(
+            "[STT] Transcribing..."
         )
 
-        if not text:
+        try:
+
+            text = self.stt.transcribe(
+                speech
+            )
+
+        except Exception as e:
+
+            print(
+                f"[STT ERROR] {e}"
+            )
+
+            raise
+
+        if text is None:
+
+            print(
+                "[STT] No transcription returned."
+            )
+
             return None
 
-        text = text.strip()
+        text = str(
+            text
+        ).strip()
 
         if not text:
+
+            print(
+                "[STT] Empty transcription."
+            )
+
             return None
 
         print()
-        print("================================")
-        print(f"[YOU] {text}")
-        print("================================")
+        print("============================================================")
+        print("[YOU]")
+        print(text)
+        print("============================================================")
 
         return text
 
     # ======================================================
-    # PROCESS COMMAND
+    # PROCESS
     # ======================================================
 
     def process(self, message):
 
         if not message:
-            return
 
-        # --------------------------------------------------
+            return None
+
+        message = str(
+            message
+        ).strip()
+
+        if not message:
+
+            return None
+
+        print()
+        print("============================================================")
+        print("[JARVIS] Processing")
+        print(f"[JARVIS] {message}")
+        print("============================================================")
+
+        # ==================================================
         # EXIT
-        # --------------------------------------------------
+        # ==================================================
 
-        if message.lower().strip() in [
+        if message.lower() in (
             "exit",
             "quit",
             "goodbye jarvis",
             "shutdown jarvis",
-        ]:
+        ):
 
             print(
                 "[JARVIS] Shutdown requested."
             )
 
+            response = "Goodbye, sir."
+
             self.speak(
-                "Goodbye, sir."
+                response
             )
 
             self.running = False
 
-            return
+            return response
 
-        # --------------------------------------------------
+        # ==================================================
         # INTENT
-        # --------------------------------------------------
+        # ==================================================
 
         intent = self.intent_parser.parse(
             message
         )
 
-        # --------------------------------------------------
-        # INTERNAL COMMANDS
-        # --------------------------------------------------
+        print(
+            f"[INTENT] {intent.intent}"
+        )
+
+        # ==================================================
+        # COMMAND ROUTER
+        # ==================================================
 
         try:
 
@@ -240,28 +377,42 @@ class VoiceAssistant:
             handled = False
             response = None
 
+        # ==================================================
+        # INTERNAL COMMAND
+        # ==================================================
+
         if handled:
 
             if response:
 
+                response = str(
+                    response
+                ).strip()
+
                 print()
                 print(
-                    f"[JARVIS COMMAND] "
-                    f"{response}"
+                    "[JARVIS COMMAND]"
+                )
+                print(
+                    response
                 )
 
                 self.speak(
                     response
                 )
 
-            return
+                return response
 
-        # --------------------------------------------------
-        # AI PROVIDER
-        # --------------------------------------------------
+            return None
+
+        # ==================================================
+        # NORMAL AI CHAT
+        # ==================================================
 
         print()
-        print("[BRAIN] Thinking...")
+        print(
+            "[BRAIN] Thinking..."
+        )
 
         try:
 
@@ -277,36 +428,46 @@ class VoiceAssistant:
                 f"[BRAIN ERROR] {e}"
             )
 
-            self.speak(
+            response = (
                 "I'm sorry, sir. "
                 "I was unable to process that request."
             )
 
-            return
+            self.speak(
+                response
+            )
 
-        if not response:
+            return response
+
+        if response is None:
+
             print(
                 "[BRAIN] Empty response."
             )
-            return
+
+            return None
 
         response = str(
             response
         ).strip()
 
-        # --------------------------------------------------
+        if not response:
+
+            return None
+
+        # ==================================================
         # DISPLAY
-        # --------------------------------------------------
+        # ==================================================
 
         print()
-        print("================================")
+        print("============================================================")
         print("[JARVIS]")
         print(response)
-        print("================================")
+        print("============================================================")
 
-        # --------------------------------------------------
+        # ==================================================
         # FORMAT FOR SPEECH
-        # --------------------------------------------------
+        # ==================================================
 
         spoken_response = (
             self.speech_formatter.format(
@@ -314,21 +475,13 @@ class VoiceAssistant:
             )
         )
 
-        if not spoken_response:
+        if spoken_response:
 
-            print(
-                "[TTS] Nothing speakable."
+            self.speak(
+                spoken_response
             )
 
-            return
-
-        # --------------------------------------------------
-        # SPEAK
-        # --------------------------------------------------
-
-        self.speak(
-            spoken_response
-        )
+        return response
 
     # ======================================================
     # SPEAK
@@ -337,11 +490,12 @@ class VoiceAssistant:
     def speak(self, text):
 
         if not text:
+
             return
 
         print()
         print(
-            f"[TTS] {text}"
+            f"[TTS] Speaking: {text}"
         )
 
         try:
@@ -365,9 +519,9 @@ class VoiceAssistant:
         self.running = True
 
         print()
-        print("================================")
-        print("       JARVIS VOICE ONLINE")
-        print("================================")
+        print("============================================================")
+        print("              JARVIS VOICE ONLINE")
+        print("============================================================")
         print()
         print("Speak normally.")
         print("Say 'exit' to shut down.")
@@ -381,6 +535,7 @@ class VoiceAssistant:
                 message = self.listen()
 
                 if not message:
+
                     continue
 
                 self.process(
@@ -405,10 +560,22 @@ class VoiceAssistant:
     def stop(self):
 
         if not self.running:
+
+            # Still reset the capture system even if
+            # run() was never started.
+            try:
+
+                self.capture.reset()
+
+            except Exception:
+
+                pass
+
             return
 
         self.running = False
 
+        print()
         print(
             "[VOICE] Stopping..."
         )
@@ -418,6 +585,7 @@ class VoiceAssistant:
             self.tts.stop()
 
         except Exception:
+
             pass
 
         try:
@@ -425,6 +593,7 @@ class VoiceAssistant:
             self.capture.reset()
 
         except Exception:
+
             pass
 
         print(

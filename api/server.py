@@ -1,4 +1,5 @@
-import re
+import threading
+import time
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from providers.provider_manager import ProviderManager
+from voice.voice_assistant import VoiceAssistant
 
 
 # ============================================================
@@ -37,10 +39,62 @@ app.add_middleware(
 
 
 # ============================================================
-# PROVIDER MANAGER
+# SHARED PROVIDER MANAGER
 # ============================================================
 
 provider_manager = ProviderManager()
+
+
+# ============================================================
+# SHARED VOICE ASSISTANT
+# ============================================================
+
+print()
+print("=" * 60)
+print("[VOICE] Initializing shared JARVIS voice system...")
+print("=" * 60)
+
+try:
+
+    voice_assistant = VoiceAssistant(
+        provider_manager=provider_manager
+    )
+
+    voice_available = True
+
+    print()
+    print("[VOICE] Shared voice system ready.")
+
+except Exception as e:
+
+    voice_assistant = None
+    voice_available = False
+
+    print(
+        f"[VOICE] Voice system unavailable: {e}"
+    )
+
+print()
+
+
+# ============================================================
+# VOICE STATE
+# ============================================================
+
+voice_state = {
+    "state": "idle",
+    "message": None,
+    "response": None,
+    "error": None,
+    "sleeping": True,
+}
+
+
+voice_lock = threading.Lock()
+
+voice_thread = None
+
+voice_stop_event = threading.Event()
 
 
 # ============================================================
@@ -48,6 +102,10 @@ provider_manager = ProviderManager()
 # ============================================================
 
 class ChatRequest(BaseModel):
+    message: str
+
+
+class VoiceProcessRequest(BaseModel):
     message: str
 
 
@@ -72,6 +130,7 @@ def health():
         "primary": status["primary"],
         "fallback": status["fallback"],
         "providers": status["available_providers"],
+        "voice": voice_available,
     }
 
 
@@ -168,7 +227,7 @@ def enable_auto_mode():
 
 
 # ============================================================
-# STREAMING CHAT
+# TEXT CHAT STREAMING
 # ============================================================
 
 @app.post("/chat")
@@ -178,10 +237,10 @@ def chat(request: ChatRequest):
 
     if not message:
 
-        return {
-            "success": False,
-            "error": "Message cannot be empty.",
-        }
+        raise HTTPException(
+            status_code=400,
+            detail="Message cannot be empty.",
+        )
 
     def generate():
 
@@ -189,46 +248,24 @@ def chat(request: ChatRequest):
 
             print()
             print("=" * 60)
-            print("[JARVIS] New request")
-            print(
-                f"[JARVIS] Message: {message}"
-            )
+            print("[JARVIS] New text request")
+            print(f"[JARVIS] Message: {message}")
             print("=" * 60)
-
-            provider_name = (
-                provider_manager.get_provider_name()
-            )
-
-            model_name = (
-                provider_manager.get_model()
-            )
-
-            mode = (
-                provider_manager.get_mode()
-            )
 
             print(
                 f"[JARVIS] Provider: "
-                f"{provider_name}"
+                f"{provider_manager.get_provider_name()}"
             )
 
             print(
                 f"[JARVIS] Model: "
-                f"{model_name}"
+                f"{provider_manager.get_model()}"
             )
 
             print(
                 f"[JARVIS] Mode: "
-                f"{mode}"
+                f"{provider_manager.get_mode()}"
             )
-
-            # ====================================================
-            # DIRECT UNIVERSAL STREAM
-            #
-            # DO NOT split, trim, strip, or reconstruct chunks.
-            #
-            # The providers already produce the correct text.
-            # ====================================================
 
             for chunk in provider_manager.stream(
                 message
@@ -237,7 +274,6 @@ def chat(request: ChatRequest):
                 if chunk is None:
                     continue
 
-                # StreamChunk
                 if isinstance(chunk, str):
 
                     text = chunk
@@ -253,19 +289,6 @@ def chat(request: ChatRequest):
                 if not text:
                     continue
 
-                # ------------------------------------------------
-                # IMPORTANT:
-                #
-                # Do NOT use:
-                #
-                # text.strip()
-                # text.split()
-                # re.findall()
-                # " ".join(...)
-                #
-                # because whitespace is meaningful in streaming.
-                # ------------------------------------------------
-
                 print(
                     repr(text),
                     end="",
@@ -276,21 +299,7 @@ def chat(request: ChatRequest):
 
             print()
             print("=" * 60)
-
-            print(
-                "[JARVIS] Response completed"
-            )
-
-            print(
-                f"[JARVIS] Active provider: "
-                f"{provider_manager.get_provider_name()}"
-            )
-
-            print(
-                f"[JARVIS] Active model: "
-                f"{provider_manager.get_model()}"
-            )
-
+            print("[JARVIS] Response completed")
             print("=" * 60)
 
         except Exception as e:
@@ -301,9 +310,7 @@ def chat(request: ChatRequest):
             print(str(e))
             print("=" * 60)
 
-            yield (
-                f"\n[JARVIS ERROR: {e}]"
-            )
+            yield f"\n[JARVIS ERROR: {e}]"
 
     return StreamingResponse(
         generate(),
@@ -314,6 +321,418 @@ def chat(request: ChatRequest):
             "Connection": "keep-alive",
         },
     )
+
+
+# ============================================================
+# VOICE STATUS
+# ============================================================
+
+@app.get("/voice/status")
+def voice_status():
+
+    with voice_lock:
+
+        return {
+            "available": voice_available,
+            "state": voice_state["state"],
+            "message": voice_state["message"],
+            "response": voice_state["response"],
+            "error": voice_state["error"],
+            "sleeping": voice_state["sleeping"],
+            "stt": "faster-whisper",
+            "tts": "piper",
+        }
+
+
+# ============================================================
+# CHECK SLEEP COMMAND
+# ============================================================
+
+def is_sleep_command(message: str) -> bool:
+
+    if not message:
+        return False
+
+    text = message.lower().strip()
+
+    sleep_commands = (
+        "jarvis sleep",
+        "hey jarvis sleep",
+        "okay jarvis sleep",
+        "ok jarvis sleep",
+        "go to sleep jarvis",
+        "go sleep jarvis",
+    )
+
+    return any(
+        command in text
+        for command in sleep_commands
+    )
+
+
+# ============================================================
+# VOICE PROCESS
+#
+# Used by GUI/testing when sending text through
+# the complete voice pipeline.
+# ============================================================
+
+@app.post("/voice/process")
+def voice_process(
+    request: VoiceProcessRequest
+):
+
+    if not voice_available:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Voice system is unavailable.",
+        )
+
+    message = request.message.strip()
+
+    if not message:
+
+        raise HTTPException(
+            status_code=400,
+            detail="Message cannot be empty.",
+        )
+
+    try:
+
+        # ----------------------------------------------------
+        # SLEEP COMMAND
+        # ----------------------------------------------------
+
+        if is_sleep_command(message):
+
+            voice_stop_event.set()
+
+            voice_assistant.stop()
+
+            with voice_lock:
+
+                voice_state["state"] = "idle"
+                voice_state["sleeping"] = True
+                voice_state["message"] = message
+                voice_state["response"] = "Going to sleep."
+                voice_state["error"] = None
+
+            return {
+                "success": True,
+                "message": message,
+                "response": "Going to sleep.",
+                "provider": provider_manager.get_provider_name(),
+                "model": provider_manager.get_model(),
+                "sleeping": True,
+            }
+
+        # ----------------------------------------------------
+        # NORMAL VOICE PROCESS
+        # ----------------------------------------------------
+
+        response = voice_assistant.process(
+            message
+        )
+
+        with voice_lock:
+
+            voice_state["message"] = message
+            voice_state["response"] = response
+            voice_state["error"] = None
+
+        return {
+            "success": True,
+            "message": message,
+            "response": response,
+            "provider": provider_manager.get_provider_name(),
+            "model": provider_manager.get_model(),
+            "sleeping": False,
+        }
+
+    except Exception as e:
+
+        print(
+            f"[VOICE API ERROR] {e}"
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e),
+        )
+
+
+# ============================================================
+# CONTINUOUS VOICE WORKER
+# ============================================================
+
+def voice_worker():
+
+    global voice_thread
+
+    print()
+    print("=" * 60)
+    print("[VOICE API] Continuous microphone listening started")
+    print("=" * 60)
+
+    try:
+
+        while not voice_stop_event.is_set():
+
+            # ------------------------------------------------
+            # LISTEN
+            # ------------------------------------------------
+
+            with voice_lock:
+
+                voice_state["state"] = "listening"
+                voice_state["sleeping"] = False
+                voice_state["error"] = None
+
+            print()
+            print("[VOICE API] Waiting for speech...")
+
+            message = voice_assistant.listen()
+
+            if voice_stop_event.is_set():
+
+                break
+
+            if not message:
+
+                continue
+
+            message = message.strip()
+
+            if not message:
+
+                continue
+
+            # ------------------------------------------------
+            # SLEEP
+            # ------------------------------------------------
+
+            if is_sleep_command(message):
+
+                print()
+                print("=" * 60)
+                print("[VOICE API] Sleep command detected")
+                print("[VOICE API] Microphone going to sleep")
+                print("=" * 60)
+
+                try:
+
+                    voice_assistant.stop()
+
+                except Exception:
+                    pass
+
+                with voice_lock:
+
+                    voice_state["state"] = "idle"
+                    voice_state["sleeping"] = True
+                    voice_state["message"] = message
+                    voice_state["response"] = "Going to sleep."
+                    voice_state["error"] = None
+
+                break
+
+            # ------------------------------------------------
+            # TRANSCRIBED
+            # ------------------------------------------------
+
+            with voice_lock:
+
+                voice_state["state"] = "thinking"
+                voice_state["message"] = message
+                voice_state["response"] = None
+
+            print(
+                f"[VOICE API] Transcribed: {message}"
+            )
+
+            # ------------------------------------------------
+            # PROCESS
+            # ------------------------------------------------
+
+            response = voice_assistant.process(
+                message
+            )
+
+            # ------------------------------------------------
+            # COMPLETE
+            # ------------------------------------------------
+
+            with voice_lock:
+
+                voice_state["state"] = "listening"
+                voice_state["response"] = response
+                voice_state["error"] = None
+
+            print(
+                "[VOICE API] Voice request completed."
+            )
+
+            # Small pause so the system doesn't immediately
+            # start another capture while TTS is finishing.
+            time.sleep(0.15)
+
+    except Exception as e:
+
+        print()
+        print("=" * 60)
+        print("[VOICE API ERROR]")
+        print(str(e))
+        print("=" * 60)
+
+        with voice_lock:
+
+            voice_state["state"] = "error"
+            voice_state["error"] = str(e)
+            voice_state["sleeping"] = True
+
+    finally:
+
+        try:
+
+            voice_assistant.stop()
+
+        except Exception:
+            pass
+
+        with voice_lock:
+
+            if voice_state["state"] != "error":
+
+                voice_state["state"] = "idle"
+
+            voice_state["sleeping"] = True
+
+        voice_thread = None
+
+        print()
+        print("[VOICE API] Continuous voice worker stopped.")
+
+
+# ============================================================
+# START VOICE
+#
+# GUI calls this when JARVIS is opened / mic is enabled.
+# ============================================================
+
+@app.post("/voice/start")
+def start_voice():
+
+    global voice_thread
+
+    if not voice_available:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Voice system is unavailable.",
+        )
+
+    with voice_lock:
+
+        if (
+            voice_thread is not None
+            and voice_thread.is_alive()
+        ):
+
+            voice_state["sleeping"] = False
+
+            return {
+                "success": True,
+                "state": "listening",
+                "sleeping": False,
+                "message": "Voice system is already listening.",
+            }
+
+        voice_stop_event.clear()
+
+        voice_state["state"] = "starting"
+        voice_state["message"] = None
+        voice_state["response"] = None
+        voice_state["error"] = None
+        voice_state["sleeping"] = False
+
+    voice_thread = threading.Thread(
+        target=voice_worker,
+        daemon=True,
+        name="JARVIS-Voice-Worker",
+    )
+
+    voice_thread.start()
+
+    print(
+        "[VOICE API] Voice worker launched."
+    )
+
+    return {
+        "success": True,
+        "state": "starting",
+        "sleeping": False,
+    }
+
+
+# ============================================================
+# STOP VOICE
+#
+# This ONLY turns the microphone off.
+# JARVIS backend remains alive.
+# ============================================================
+
+@app.post("/voice/stop")
+def stop_voice():
+
+    if not voice_available:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Voice system is unavailable.",
+        )
+
+    print()
+    print("=" * 60)
+    print("[VOICE API] Microphone stop requested")
+    print("=" * 60)
+
+    voice_stop_event.set()
+
+    try:
+
+        voice_assistant.stop()
+
+    except Exception as e:
+
+        print(
+            f"[VOICE API] Voice stop warning: {e}"
+        )
+
+    with voice_lock:
+
+        voice_state["state"] = "idle"
+        voice_state["sleeping"] = True
+
+    return {
+        "success": True,
+        "state": "idle",
+        "sleeping": True,
+        "message": "Microphone sleeping. JARVIS remains online.",
+    }
+
+
+# ============================================================
+# WAKE VOICE
+#
+# Alias for /voice/start.
+# Useful later if we add a dedicated wake button.
+# ============================================================
+
+@app.post("/voice/wake")
+def wake_voice():
+
+    return start_voice()
 
 
 # ============================================================
@@ -332,5 +751,10 @@ def root():
             "/provider",
             "/provider/auto",
             "/chat",
+            "/voice/status",
+            "/voice/process",
+            "/voice/start",
+            "/voice/stop",
+            "/voice/wake",
         ],
     }
