@@ -1,3 +1,6 @@
+import queue
+import threading
+
 from voice.microphone import MicrophoneManager
 from voice.audio import AudioNormalizer
 from voice.vad import VoiceActivityDetector
@@ -15,7 +18,7 @@ class VoiceAssistant:
     """
     JARVIS Voice Interface.
 
-    Pipeline:
+    Voice pipeline:
 
         Microphone
             ↓
@@ -31,29 +34,38 @@ class VoiceAssistant:
             ↓
         CommandRouter
             ↓
-        ProviderManager
+        ProviderManager.stream()
             ↓
-        SpeechFormatter
-            ↓
-        Piper TTS
+        ┌─────────────────────┐
+        │                     │
+        ↓                     ↓
+    GUI callback          TTS queue
+                              ↓
+                           Piper
+                              ↓
+                       speech finished
+                              ↓
+                       microphone resumes
 
-    The ProviderManager can be supplied externally so
-    the API, GUI and voice system all use the same
-    JARVIS brain.
+    LLM generation and TTS playback are independent.
+
+    The microphone does NOT restart until the complete
+    current TTS queue has finished speaking.
     """
 
     def __init__(
         self,
         provider_manager=None,
+        response_callback=None,
     ):
 
         print()
-        print("============================================================")
+        print("=" * 60)
         print("[VOICE] Initializing JARVIS voice assistant...")
-        print("============================================================")
+        print("=" * 60)
 
         # ==================================================
-        # SHARED PROVIDER MANAGER
+        # PROVIDER MANAGER
         # ==================================================
 
         if provider_manager is None:
@@ -74,9 +86,13 @@ class VoiceAssistant:
                 "[VOICE] Using shared ProviderManager."
             )
 
-            self.provider_manager = (
-                provider_manager
-            )
+            self.provider_manager = provider_manager
+
+        # ==================================================
+        # RESPONSE CALLBACK
+        # ==================================================
+
+        self.response_callback = response_callback
 
         # ==================================================
         # MICROPHONE
@@ -164,6 +180,26 @@ class VoiceAssistant:
         )
 
         # ==================================================
+        # TTS QUEUE
+        # ==================================================
+
+        self.tts_queue = queue.Queue()
+
+        self.tts_shutdown = threading.Event()
+
+        self.tts_thread = threading.Thread(
+            target=self._tts_worker,
+            name="JARVIS-TTS-Worker",
+            daemon=True,
+        )
+
+        self.tts_thread.start()
+
+        print(
+            "[TTS] Background TTS worker started."
+        )
+
+        # ==================================================
         # SPEECH FORMATTER
         # ==================================================
 
@@ -190,11 +226,303 @@ class VoiceAssistant:
 
         self.running = False
 
+        self.processing = False
+
+        self.shutdown_requested = False
+
         print()
-        print("============================================================")
+        print("=" * 60)
         print("[VOICE] JARVIS voice assistant ready.")
-        print("============================================================")
+        print("=" * 60)
         print()
+
+    # ======================================================
+    # RESPONSE CALLBACK
+    # ======================================================
+
+    def set_response_callback(
+        self,
+        callback,
+    ):
+
+        self.response_callback = callback
+
+    # ======================================================
+    # EMIT RESPONSE
+    # ======================================================
+
+    def _emit_response_chunk(
+        self,
+        chunk,
+    ):
+
+        if not chunk:
+
+            return
+
+        if self.response_callback is None:
+
+            return
+
+        try:
+
+            self.response_callback(
+                str(chunk)
+            )
+
+        except Exception as e:
+
+            print(
+                f"[VOICE CALLBACK ERROR] {e}"
+            )
+
+    # ======================================================
+    # TTS WORKER
+    # ======================================================
+
+    def _tts_worker(self):
+
+        print(
+            "[TTS] Worker ready."
+        )
+
+        while not self.tts_shutdown.is_set():
+
+            try:
+
+                item = self.tts_queue.get(
+                    timeout=0.1
+                )
+
+            except queue.Empty:
+
+                continue
+
+            # ------------------------------------------------
+            # SHUTDOWN SENTINEL
+            # ------------------------------------------------
+
+            if item is None:
+
+                self.tts_queue.task_done()
+
+                break
+
+            text, completion_event = item
+
+            try:
+
+                if text:
+
+                    print()
+                    print(
+                        f"[TTS] Speaking: {text}"
+                    )
+
+                    self.tts.speak(
+                        text
+                    )
+
+            except Exception as e:
+
+                print(
+                    f"[TTS ERROR] {e}"
+                )
+
+            finally:
+
+                if completion_event is not None:
+
+                    completion_event.set()
+
+                self.tts_queue.task_done()
+
+        print(
+            "[TTS] Worker stopped."
+        )
+
+    # ======================================================
+    # QUEUE SPEECH
+    # ======================================================
+
+    def _queue_speech(
+        self,
+        text,
+        completion_event=None,
+    ):
+
+        if not text:
+
+            return
+
+        text = str(
+            text
+        ).strip()
+
+        if not text:
+
+            return
+
+        try:
+
+            formatted = (
+                self.speech_formatter.format(
+                    text
+                )
+            )
+
+        except Exception as e:
+
+            print(
+                f"[TTS FORMAT ERROR] {e}"
+            )
+
+            formatted = text
+
+        if not formatted:
+
+            return
+
+        self.tts_queue.put(
+            (
+                formatted,
+                completion_event,
+            )
+        )
+
+    # ======================================================
+    # QUEUE RESPONSE SENTENCES
+    # ======================================================
+
+    def _queue_response_speech(
+        self,
+        speech_buffer,
+    ):
+
+        queued_text = ""
+
+        remaining = speech_buffer
+
+        while True:
+
+            sentence_end = -1
+
+            # Find the earliest sentence boundary.
+            boundaries = (
+                ". ",
+                "? ",
+                "! ",
+                ".\n",
+                "?\n",
+                "!\n",
+            )
+
+            for marker in boundaries:
+
+                position = remaining.find(
+                    marker
+                )
+
+                if position != -1:
+
+                    end_position = (
+                        position
+                        + len(marker)
+                    )
+
+                    if (
+                        sentence_end == -1
+                        or end_position
+                        < sentence_end
+                    ):
+
+                        sentence_end = end_position
+
+            # ------------------------------------------------
+            # No complete sentence yet.
+            # ------------------------------------------------
+
+            if sentence_end == -1:
+
+                # Don't create extremely tiny
+                # utterances.
+                if len(remaining) < 160:
+
+                    break
+
+                # If the model hasn't generated
+                # punctuation, find a safe word boundary.
+                split_at = remaining.rfind(
+                    " ",
+                    0,
+                    160,
+                )
+
+                if split_at == -1:
+
+                    break
+
+                sentence_end = split_at + 1
+
+            # ------------------------------------------------
+            # Extract speech piece.
+            # ------------------------------------------------
+
+            speech_piece = (
+                remaining[
+                    :sentence_end
+                ]
+            ).strip()
+
+            remaining = (
+                remaining[
+                    sentence_end:
+                ]
+            )
+
+            if speech_piece:
+
+                self._queue_speech(
+                    speech_piece
+                )
+
+                queued_text += (
+                    speech_piece
+                    + " "
+                )
+
+        return remaining
+
+    # ======================================================
+    # WAIT FOR ALL SPEECH
+    # ======================================================
+
+    def _finish_tts_session(
+        self,
+    ):
+
+        """
+        Add a sentinel item to the TTS queue and wait
+        for everything before it to finish.
+
+        This is the critical synchronization step.
+
+        The microphone cannot restart until the previous
+        JARVIS response has completely finished speaking.
+        """
+
+        completion_event = (
+            threading.Event()
+        )
+
+        self.tts_queue.put(
+            (
+                None,
+                completion_event,
+            )
+        )
+
+        completion_event.wait()
 
     # ======================================================
     # LISTEN
@@ -203,9 +531,10 @@ class VoiceAssistant:
     def listen(self):
 
         print()
-        print("============================================================")
+        print("=" * 60)
         print("[VOICE] LISTENING")
-        print("============================================================")
+        print("=" * 60)
+
         print(
             "[VOICE] Speak now..."
         )
@@ -249,9 +578,7 @@ class VoiceAssistant:
         # ==================================================
 
         print()
-        print(
-            "[STT] Transcribing..."
-        )
+        print("[STT] Transcribing...")
 
         try:
 
@@ -288,10 +615,10 @@ class VoiceAssistant:
             return None
 
         print()
-        print("============================================================")
+        print("=" * 60)
         print("[YOU]")
         print(text)
-        print("============================================================")
+        print("=" * 60)
 
         return text
 
@@ -299,7 +626,10 @@ class VoiceAssistant:
     # PROCESS
     # ======================================================
 
-    def process(self, message):
+    def process(
+        self,
+        message,
+    ):
 
         if not message:
 
@@ -313,11 +643,34 @@ class VoiceAssistant:
 
             return None
 
+        self.processing = True
+
+        try:
+
+            return self._process_internal(
+                message
+            )
+
+        finally:
+
+            self.processing = False
+
+    # ======================================================
+    # INTERNAL PROCESS
+    # ======================================================
+
+    def _process_internal(
+        self,
+        message,
+    ):
+
         print()
-        print("============================================================")
+        print("=" * 60)
         print("[JARVIS] Processing")
-        print(f"[JARVIS] {message}")
-        print("============================================================")
+        print(
+            f"[JARVIS] {message}"
+        )
+        print("=" * 60)
 
         # ==================================================
         # EXIT
@@ -330,15 +683,17 @@ class VoiceAssistant:
             "shutdown jarvis",
         ):
 
-            print(
-                "[JARVIS] Shutdown requested."
-            )
-
             response = "Goodbye, sir."
 
-            self.speak(
+            self._emit_response_chunk(
                 response
             )
+
+            self._queue_speech(
+                response
+            )
+
+            self._finish_tts_session()
 
             self.running = False
 
@@ -362,7 +717,7 @@ class VoiceAssistant:
 
         try:
 
-            handled, response = (
+            handled, command_response = (
                 self.command_router.process(
                     intent
                 )
@@ -375,7 +730,7 @@ class VoiceAssistant:
             )
 
             handled = False
-            response = None
+            command_response = None
 
         # ==================================================
         # INTERNAL COMMAND
@@ -383,63 +738,160 @@ class VoiceAssistant:
 
         if handled:
 
-            if response:
+            if command_response:
 
                 response = str(
-                    response
+                    command_response
                 ).strip()
 
-                print()
-                print(
-                    "[JARVIS COMMAND]"
-                )
-                print(
+                self._emit_response_chunk(
                     response
                 )
 
-                self.speak(
+                self._queue_speech(
                     response
                 )
+
+                # Wait until the complete command
+                # has actually been spoken.
+                self._finish_tts_session()
 
                 return response
 
             return None
 
         # ==================================================
-        # NORMAL AI CHAT
+        # NORMAL AI STREAM
         # ==================================================
 
         print()
         print(
-            "[BRAIN] Thinking..."
+            "[BRAIN] Streaming response..."
         )
+
+        complete_response = ""
+
+        speech_buffer = ""
 
         try:
 
-            response = (
-                self.provider_manager.chat(
-                    message
+            for chunk in self.provider_manager.stream(
+                message
+            ):
+
+                if chunk is None:
+
+                    continue
+
+                # ------------------------------------------------
+                # NORMALIZE
+                # ------------------------------------------------
+
+                if isinstance(
+                    chunk,
+                    str,
+                ):
+
+                    text = chunk
+
+                else:
+
+                    text = getattr(
+                        chunk,
+                        "text",
+                        None,
+                    )
+
+                if not text:
+
+                    continue
+
+                text = str(text)
+
+                # ------------------------------------------------
+                # GUI STREAM
+                # ------------------------------------------------
+
+                complete_response += text
+
+                self._emit_response_chunk(
+                    text
                 )
-            )
+
+                # ------------------------------------------------
+                # CONSOLE
+                # ------------------------------------------------
+
+                print(
+                    text,
+                    end="",
+                    flush=True,
+                )
+
+                # ------------------------------------------------
+                # TTS BUFFER
+                # ------------------------------------------------
+
+                speech_buffer += text
+
+                # ------------------------------------------------
+                # MOVE COMPLETED SENTENCES TO TTS
+                # ------------------------------------------------
+
+                speech_buffer = (
+                    self._queue_response_speech(
+                        speech_buffer
+                    )
+                )
+
+            print()
 
         except Exception as e:
 
+            print()
             print(
-                f"[BRAIN ERROR] {e}"
+                "[BRAIN ERROR]"
             )
+            print(str(e))
 
-            response = (
+            error_response = (
                 "I'm sorry, sir. "
                 "I was unable to process that request."
             )
 
-            self.speak(
-                response
+            self._emit_response_chunk(
+                error_response
             )
 
-            return response
+            self._queue_speech(
+                error_response
+            )
 
-        if response is None:
+            self._finish_tts_session()
+
+            return error_response
+
+        # ==================================================
+        # QUEUE REMAINING TEXT
+        # ==================================================
+
+        remaining = speech_buffer.strip()
+
+        if remaining:
+
+            self._queue_speech(
+                remaining
+            )
+
+        # ==================================================
+        # FINAL RESPONSE
+        # ==================================================
+
+        response = (
+            complete_response.strip()
+        )
+
+        if not response:
 
             print(
                 "[BRAIN] Empty response."
@@ -447,39 +899,26 @@ class VoiceAssistant:
 
             return None
 
-        response = str(
-            response
-        ).strip()
-
-        if not response:
-
-            return None
+        print()
+        print("=" * 60)
+        print("[JARVIS] Complete response:")
+        print(response)
+        print("=" * 60)
 
         # ==================================================
-        # DISPLAY
+        # WAIT FOR ALL PIPER AUDIO
         # ==================================================
 
         print()
-        print("============================================================")
-        print("[JARVIS]")
-        print(response)
-        print("============================================================")
-
-        # ==================================================
-        # FORMAT FOR SPEECH
-        # ==================================================
-
-        spoken_response = (
-            self.speech_formatter.format(
-                response
-            )
+        print(
+            "[TTS] Waiting for response audio to finish..."
         )
 
-        if spoken_response:
+        self._finish_tts_session()
 
-            self.speak(
-                spoken_response
-            )
+        print(
+            "[TTS] Response audio finished."
+        )
 
         return response
 
@@ -487,28 +926,14 @@ class VoiceAssistant:
     # SPEAK
     # ======================================================
 
-    def speak(self, text):
+    def speak(
+        self,
+        text,
+    ):
 
-        if not text:
-
-            return
-
-        print()
-        print(
-            f"[TTS] Speaking: {text}"
+        self._queue_speech(
+            text
         )
-
-        try:
-
-            self.tts.speak(
-                text
-            )
-
-        except Exception as e:
-
-            print(
-                f"[TTS ERROR] {e}"
-            )
 
     # ======================================================
     # RUN
@@ -519,13 +944,9 @@ class VoiceAssistant:
         self.running = True
 
         print()
-        print("============================================================")
+        print("=" * 60)
         print("              JARVIS VOICE ONLINE")
-        print("============================================================")
-        print()
-        print("Speak normally.")
-        print("Say 'exit' to shut down.")
-        print("Press Ctrl+C to stop.")
+        print("=" * 60)
         print()
 
         try:
@@ -551,7 +972,7 @@ class VoiceAssistant:
 
         finally:
 
-            self.stop()
+            self.shutdown()
 
     # ======================================================
     # STOP
@@ -559,34 +980,21 @@ class VoiceAssistant:
 
     def stop(self):
 
-        if not self.running:
+        """
+        Stop microphone activity.
 
-            # Still reset the capture system even if
-            # run() was never started.
-            try:
+        Used when the user presses the GUI stop button
+        or puts JARVIS to sleep.
 
-                self.capture.reset()
-
-            except Exception:
-
-                pass
-
-            return
+        The TTS worker itself remains available.
+        """
 
         self.running = False
 
         print()
         print(
-            "[VOICE] Stopping..."
+            "[VOICE] Stopping microphone..."
         )
-
-        try:
-
-            self.tts.stop()
-
-        except Exception:
-
-            pass
 
         try:
 
@@ -596,6 +1004,101 @@ class VoiceAssistant:
 
             pass
 
+        try:
+
+            self.tts.stop()
+
+        except Exception:
+
+            pass
+
+        # Clear queued speech so a stopped/sleeping JARVIS
+        # doesn't keep speaking old queued responses.
+
+        try:
+
+            while True:
+
+                item = (
+                    self.tts_queue.get_nowait()
+                )
+
+                self.tts_queue.task_done()
+
+                if item is None:
+
+                    break
+
+        except queue.Empty:
+
+            pass
+
         print(
-            "[VOICE] Voice assistant stopped."
+            "[VOICE] Microphone stopped."
+        )
+
+    # ======================================================
+    # SHUTDOWN
+    # ======================================================
+
+    def shutdown(self):
+
+        if self.shutdown_requested:
+
+            return
+
+        self.shutdown_requested = True
+
+        self.running = False
+
+        print()
+        print(
+            "[VOICE] Fully shutting down..."
+        )
+
+        try:
+
+            self.capture.reset()
+
+        except Exception:
+
+            pass
+
+        try:
+
+            self.tts.stop()
+
+        except Exception:
+
+            pass
+
+        self.tts_shutdown.set()
+
+        try:
+
+            self.tts_queue.put_nowait(
+                None
+            )
+
+        except Exception:
+
+            pass
+
+        if (
+            self.tts_thread
+            and self.tts_thread.is_alive()
+        ):
+
+            try:
+
+                self.tts_thread.join(
+                    timeout=2.0
+                )
+
+            except Exception:
+
+                pass
+
+        print(
+            "[VOICE] Voice system fully stopped."
         )
