@@ -87,6 +87,7 @@ voice_state = {
     "response": None,
     "error": None,
     "sleeping": True,
+    "sequence": 0,
 }
 
 
@@ -339,6 +340,7 @@ def voice_status():
             "response": voice_state["response"],
             "error": voice_state["error"],
             "sleeping": voice_state["sleeping"],
+            "sequence": voice_state["sequence"],
             "stt": "faster-whisper",
             "tts": "piper",
         }
@@ -412,6 +414,7 @@ def voice_process(
 
             with voice_lock:
 
+                voice_state["sequence"] +=1
                 voice_state["state"] = "idle"
                 voice_state["sleeping"] = True
                 voice_state["message"] = message
@@ -486,6 +489,7 @@ def voice_worker():
             with voice_lock:
 
                 voice_state["state"] = "listening"
+                voice_state["response"] = None
                 voice_state["sleeping"] = False
                 voice_state["error"] = None
 
@@ -529,6 +533,7 @@ def voice_worker():
 
                 with voice_lock:
 
+                    voice_state["sequence"] += 1,
                     voice_state["state"] = "idle"
                     voice_state["sleeping"] = True
                     voice_state["message"] = message
@@ -543,9 +548,11 @@ def voice_worker():
 
             with voice_lock:
 
+                voice_state["sequence"] +=1
                 voice_state["state"] = "thinking"
                 voice_state["message"] = message
                 voice_state["response"] = None
+                voice_state["error"] = None
 
             print(
                 f"[VOICE API] Transcribed: {message}"
