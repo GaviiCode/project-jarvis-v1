@@ -11,5 +11,10 @@
 
     "ollama": {
         "model": "llama3:latest"
+    },
+
+    "assistant": {
+        "name": "JARVIS",
+        "wake_phrase": "jarvis wake up"
     }
 }
