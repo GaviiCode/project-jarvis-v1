@@ -1,7 +1,9 @@
 import os
-import subprocess
 import tempfile
+import wave
 import winsound
+
+from piper import PiperVoice
 
 
 class OfflineTTS:
@@ -14,7 +16,6 @@ class OfflineTTS:
     ):
 
         if model_path is None:
-
             model_path = os.path.join(
                 "models",
                 "tts",
@@ -26,11 +27,17 @@ class OfflineTTS:
         self.volume = volume
 
         if not os.path.exists(self.model_path):
-
             raise FileNotFoundError(
                 f"Piper voice model not found:\n"
                 f"{self.model_path}"
             )
+
+        print("[TTS] Loading Piper model...")
+
+        # Load Piper ONCE and keep it in memory.
+        self.voice = PiperVoice.load(
+            self.model_path
+        )
 
         print("[TTS] Offline Piper initialized.")
         print(f"[TTS] Model: {self.model_path}")
@@ -66,45 +73,49 @@ class OfflineTTS:
             f"[TTS] Synthesizing: {text}"
         )
 
-        command = [
-            "python",
-            "-m",
-            "piper",
-            "--model",
-            self.model_path,
-            "--output_file",
-            output_file,
-            "--length_scale",
-            str(self.length_scale),
-            "--volume",
-            str(self.volume),
-        ]
-
         try:
 
-            process = subprocess.run(
-                command,
-                input=text,
-                text=True,
-                capture_output=True,
-            )
+            # Piper writes audio chunks through the
+            # current installed Python API.
+            with wave.open(
+                output_file,
+                "wb",
+            ) as wav_file:
 
-            if process.returncode != 0:
+                first_chunk = True
 
-                error = (
-                    process.stderr.strip()
-                    or process.stdout.strip()
-                    or "Unknown Piper error."
-                )
+                for audio_chunk in self.voice.synthesize(
+                    text
+                ):
 
+                    if first_chunk:
+
+                        wav_file.setnchannels(
+                            audio_chunk.sample_channels
+                        )
+
+                        wav_file.setsampwidth(
+                            audio_chunk.sample_width
+                        )
+
+                        wav_file.setframerate(
+                            audio_chunk.sample_rate
+                        )
+
+                        first_chunk = False
+
+                    wav_file.writeframes(
+                        audio_chunk.audio_int16_bytes
+                    )
+
+            if first_chunk:
                 raise RuntimeError(
-                    f"Piper TTS failed:\n{error}"
+                    "Piper produced no audio."
                 )
 
             if not os.path.exists(
                 output_file
             ):
-
                 raise RuntimeError(
                     "Piper completed successfully "
                     "but no WAV file was created."
@@ -114,6 +125,8 @@ class OfflineTTS:
 
         except Exception:
 
+            # Only clean up the file if it was
+            # actually created.
             self.cleanup(
                 output_file
             )
@@ -153,7 +166,6 @@ class OfflineTTS:
             )
 
             if os.path.exists(filename):
-
                 os.remove(filename)
 
             if (
@@ -161,7 +173,6 @@ class OfflineTTS:
                 and os.path.isdir(directory)
                 and not os.listdir(directory)
             ):
-
                 os.rmdir(directory)
 
         except Exception as e:
@@ -185,7 +196,6 @@ class OfflineTTS:
             )
 
             if filename:
-
                 self.play(filename)
 
         finally:
@@ -199,10 +209,6 @@ class OfflineTTS:
     # ======================================================
 
     def stop(self):
-
-        # Playback remains synchronous for now.
-        # The VoiceAssistant controls when playback
-        # begins and ends.
 
         pass
 
