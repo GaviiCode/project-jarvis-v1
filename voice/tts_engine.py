@@ -20,6 +20,7 @@ class TextToSpeech:
         if self.provider_name == "offline":
 
             if model_path is None:
+
                 model_path = os.path.join(
                     "models",
                     "tts",
@@ -35,7 +36,8 @@ class TextToSpeech:
         else:
 
             raise ValueError(
-                f"Unknown TTS provider: {provider}"
+                f"Unknown TTS provider: "
+                f"{provider}"
             )
 
         print(
@@ -48,16 +50,69 @@ class TextToSpeech:
             f"{self.provider.get_model()}"
         )
 
+    # ======================================================
+    # SYNTHESIZE
+    # ======================================================
+
+    def synthesize(self, text):
+
+        if not text:
+            return None
+
+        return self.provider.synthesize(
+            text
+        )
+
+    # ======================================================
+    # PLAY
+    # ======================================================
+
+    def play(self, audio_file):
+
+        if not audio_file:
+            return
+
+        self.provider.play(
+            audio_file
+        )
+
+    # ======================================================
+    # CLEANUP
+    # ======================================================
+
+    def cleanup(self, audio_file):
+
+        if not audio_file:
+            return
+
+        self.provider.cleanup(
+            audio_file
+        )
+
+    # ======================================================
+    # LEGACY SPEAK
+    # ======================================================
+
     def speak(self, text):
 
         if not text:
             return
 
-        self.provider.speak(text)
+        self.provider.speak(
+            text
+        )
+
+    # ======================================================
+    # STOP
+    # ======================================================
 
     def stop(self):
 
         self.provider.stop()
+
+    # ======================================================
+    # INFO
+    # ======================================================
 
     def get_provider(self):
 

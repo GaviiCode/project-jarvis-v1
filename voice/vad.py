@@ -11,7 +11,7 @@ class VoiceActivityDetector:
     SPEECH_END_THRESHOLD = 0.35
 
     START_CONFIRMATION_CHUNKS = 2
-    END_CONFIRMATION_CHUNKS = 3
+    END_CONFIRMATION_CHUNKS = 31
 
     def __init__(self):
 

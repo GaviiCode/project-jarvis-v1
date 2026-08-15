@@ -3,16 +3,18 @@
         "name": "Project JARVIS",
         "creator": "Gavi",
         "started": "2026-08-05"
-        
     },
-
     "memory": {
         "name": "Gavi",
         "favourite team": "Real Madrid",
         "favourite colour": "black"
     },
-
     "facts": [
-        "i am straight"
+        "i am straight",
+        "I created you.",
+        "that",
+        "that.",
+        "you created me.",
+        "you created me on August 5 under Project Service."
     ]
 }
