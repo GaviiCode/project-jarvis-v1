@@ -32,8 +32,16 @@ class JarvisEngine:
             ↓
         CommandRouter
             ↓
+        Memory Context
+            ↓
+        ProviderManager
+            ↓
         Gemini / Ollama
     """
+
+    # ============================================================
+    # INITIALIZATION
+    # ============================================================
 
     def __init__(self):
 
@@ -80,11 +88,15 @@ class JarvisEngine:
 
     def load_config(self):
 
-        print("[ENGINE] Loading configuration...")
+        print(
+            "[ENGINE] Loading configuration..."
+        )
 
         self.config = Config()
 
-        print("[ENGINE] Configuration loaded.")
+        print(
+            "[ENGINE] Configuration loaded."
+        )
 
     # ============================================================
     # LOGGER
@@ -92,11 +104,15 @@ class JarvisEngine:
 
     def start_logger(self):
 
-        print("[ENGINE] Starting logger...")
+        print(
+            "[ENGINE] Starting logger..."
+        )
 
         self.logger = Logger()
 
-        print("[ENGINE] Logger ready.")
+        print(
+            "[ENGINE] Logger ready."
+        )
 
     # ============================================================
     # PROVIDER
@@ -104,9 +120,13 @@ class JarvisEngine:
 
     def load_provider(self):
 
-        print("[ENGINE] Loading AI providers...")
+        print(
+            "[ENGINE] Loading AI providers..."
+        )
 
-        self.provider_manager = ProviderManager()
+        self.provider_manager = (
+            ProviderManager()
+        )
 
         print(
             f"[PROVIDER] Loaded: "
@@ -119,13 +139,19 @@ class JarvisEngine:
 
     def load_commands(self):
 
-        print("[ENGINE] Loading command router...")
-
-        self.command_router = CommandRouter(
-            self.provider_manager
+        print(
+            "[ENGINE] Loading command router..."
         )
 
-        print("[COMMANDS] Command router loaded.")
+        self.command_router = (
+            CommandRouter(
+                self.provider_manager
+            )
+        )
+
+        print(
+            "[COMMANDS] Command router loaded."
+        )
 
     # ============================================================
     # VOICE SYSTEM
@@ -134,18 +160,25 @@ class JarvisEngine:
     def initialize_voice(self):
 
         print()
-        print("[VOICE] Initializing voice system...")
+        print(
+            "[VOICE] Initializing voice system..."
+        )
         print()
 
         # --------------------------------------------------------
         # MICROPHONE
         # --------------------------------------------------------
 
-        microphone = MicrophoneManager()
+        microphone = (
+            MicrophoneManager()
+        )
 
-        active = microphone.get_active_microphone()
+        active = (
+            microphone.get_active_microphone()
+        )
 
         if active is None:
+
             raise RuntimeError(
                 "No microphone was found."
             )
@@ -162,13 +195,17 @@ class JarvisEngine:
             microphone
         )
 
-        print("[AUDIO] Audio pipeline ready.")
+        print(
+            "[AUDIO] Audio pipeline ready."
+        )
 
         # --------------------------------------------------------
         # VAD
         # --------------------------------------------------------
 
-        vad = VoiceActivityDetector()
+        vad = (
+            VoiceActivityDetector()
+        )
 
         # --------------------------------------------------------
         # SPEECH CAPTURE
@@ -202,7 +239,9 @@ class JarvisEngine:
         )
 
         print()
-        print("[VOICE] Voice system ready.")
+        print(
+            "[VOICE] Voice system ready."
+        )
 
     # ============================================================
     # OTHER MODULES
@@ -211,20 +250,24 @@ class JarvisEngine:
     def initialize_modules(self):
 
         print()
-        print("[ENGINE] Initializing modules...")
+        print(
+            "[ENGINE] Initializing modules..."
+        )
 
         # Future:
         #
         # Vision
-        # Memory
         # Automation
         # Wake word
         # TTS
         # GUI
         #
-        # will be initialized here.
+        # Memory is already initialized through
+        # MemoryCommands / CommandRouter.
 
-        print("[ENGINE] Modules initialized.")
+        print(
+            "[ENGINE] Modules initialized."
+        )
 
     # ============================================================
     # SYSTEM CHECK
@@ -233,26 +276,39 @@ class JarvisEngine:
     def system_check(self):
 
         print()
-        print("[ENGINE] Running system checks...")
+        print(
+            "[ENGINE] Running system checks..."
+        )
 
         if self.provider_manager is None:
+
             raise RuntimeError(
                 "ProviderManager is not initialized."
             )
 
         if self.command_router is None:
+
             raise RuntimeError(
                 "CommandRouter is not initialized."
             )
 
         if self.voice_engine is None:
+
             raise RuntimeError(
                 "VoiceEngine is not initialized."
             )
 
-        print("[ENGINE] Provider system: OK")
-        print("[ENGINE] Command system: OK")
-        print("[ENGINE] Voice system: OK")
+        print(
+            "[ENGINE] Provider system: OK"
+        )
+
+        print(
+            "[ENGINE] Command system: OK"
+        )
+
+        print(
+            "[ENGINE] Voice system: OK"
+        )
 
     # ============================================================
     # READY
@@ -261,9 +317,15 @@ class JarvisEngine:
     def ready(self):
 
         print()
-        print("================================")
-        print("       JARVIS IS ONLINE")
-        print("================================")
+        print(
+            "================================"
+        )
+        print(
+            "       JARVIS IS ONLINE"
+        )
+        print(
+            "================================"
+        )
         print()
 
         print(
@@ -282,9 +344,23 @@ class JarvisEngine:
         )
 
         print()
-        print("[VOICE] Voice input: READY")
-        print("[VAD] Voice detection: READY")
-        print("[STT] Speech recognition: READY")
+
+        print(
+            "[MEMORY] Long-term memory: READY"
+        )
+
+        print(
+            "[VOICE] Voice input: READY"
+        )
+
+        print(
+            "[VAD] Voice detection: READY"
+        )
+
+        print(
+            "[STT] Speech recognition: READY"
+        )
+
         print()
 
     # ============================================================
@@ -293,81 +369,147 @@ class JarvisEngine:
 
     def process_message(self, message):
 
-        message = message.strip()
+        if message is None:
+
+            return
+
+        message = str(
+            message
+        ).strip()
 
         if not message:
+
             return
 
         print()
-        print("=" * 60)
-        print(f"[JARVIS] Processing: {message}")
-        print("=" * 60)
+        print(
+            "=" * 60
+        )
 
-        # --------------------------------------------------------
+        print(
+            f"[JARVIS] Processing: {message}"
+        )
+
+        print(
+            "=" * 60
+        )
+
+        # ========================================================
         # EXIT COMMAND
-        # --------------------------------------------------------
+        # ========================================================
 
-        if message.lower() in [
+        if message.lower() in (
             "exit",
             "quit",
             "shutdown jarvis",
-        ]:
+        ):
 
-            print("[JARVIS] Shutdown command received.")
+            print(
+                "[JARVIS] Shutdown command received."
+            )
 
             self.running = False
 
             return
 
-        # --------------------------------------------------------
+        # ========================================================
         # INTENT PARSER
-        # --------------------------------------------------------
+        # ========================================================
 
-        intent = self.intent_parser.parse(
-            message
+        intent = (
+            self.intent_parser.parse(
+                message
+            )
         )
 
-        # --------------------------------------------------------
+        print(
+            f"[INTENT] {intent.intent}"
+        )
+
+        # ========================================================
         # COMMAND ROUTER
-        # --------------------------------------------------------
+        # ========================================================
 
         handled, response = (
-            self.command_router.process(intent)
+            self.command_router.process(
+                intent
+            )
         )
+
+        # ========================================================
+        # COMMAND RESPONSE
+        # ========================================================
 
         if handled:
 
             print()
-            print(f"[JARVIS] {response}")
+            print(
+                f"[JARVIS] {response}"
+            )
             print()
 
             return
 
-        # --------------------------------------------------------
-        # AI PROVIDER
-        # --------------------------------------------------------
+        # ========================================================
+        # MEMORY-AWARE AI CHAT
+        # ========================================================
 
         try:
+
+            print(
+                "[MEMORY] Building memory context..."
+            )
+
+            memory_context = (
+                self.command_router.get_memory_context(
+                    message
+                )
+            )
+
+            if memory_context:
+
+                print(
+                    "[MEMORY] Memory context attached."
+                )
+
+            else:
+
+                print(
+                    "[MEMORY] No memory context available."
+                )
+
+            # ----------------------------------------------------
+            # PROVIDER
+            # ----------------------------------------------------
 
             print(
                 f"[PROVIDER] Processing with "
                 f"{self.provider_manager.get_provider_name()}..."
             )
 
-            reply = self.provider_manager.chat(
-                message
+            reply = (
+                self.provider_manager.chat(
+                    message,
+                    memory_context=memory_context
+                )
             )
 
             print()
-            print("JARVIS >")
-            print(reply)
+            print(
+                "JARVIS >"
+            )
+
+            print(
+                reply
+            )
+
             print()
 
-        except Exception as e:
+        except Exception as error:
 
             print()
             print(
-                f"[ENGINE ERROR] {e}"
+                f"[ENGINE ERROR] {error}"
             )
             print()
 
@@ -381,15 +523,27 @@ class JarvisEngine:
             return
 
         print()
-        print("================================")
-        print("       JARVIS VOICE COMMAND")
-        print("================================")
+        print(
+            "================================"
+        )
+
+        print(
+            "       JARVIS VOICE COMMAND"
+        )
+
+        print(
+            "================================"
+        )
 
         print(text)
 
-        print("================================")
+        print(
+            "================================"
+        )
 
-        self.process_message(text)
+        self.process_message(
+            text
+        )
 
     # ============================================================
     # VOICE LOOP
@@ -398,14 +552,32 @@ class JarvisEngine:
     def voice_loop(self):
 
         print()
-        print("================================")
-        print("       VOICE MODE ACTIVE")
-        print("================================")
+        print(
+            "================================"
+        )
+
+        print(
+            "       VOICE MODE ACTIVE"
+        )
+
+        print(
+            "================================"
+        )
+
         print()
 
-        print("Speak to JARVIS.")
-        print("Say 'exit' or 'quit' to stop.")
-        print("Press Ctrl+C to stop.")
+        print(
+            "Speak to JARVIS."
+        )
+
+        print(
+            "Say 'exit' or 'quit' to stop."
+        )
+
+        print(
+            "Press Ctrl+C to stop."
+        )
+
         print()
 
         self.running = True
@@ -414,9 +586,12 @@ class JarvisEngine:
 
             while self.running:
 
-                text = self.voice_engine.listen()
+                text = (
+                    self.voice_engine.listen()
+                )
 
                 if not text:
+
                     continue
 
                 self.handle_voice_command(
@@ -426,7 +601,9 @@ class JarvisEngine:
         except KeyboardInterrupt:
 
             print()
-            print("[ENGINE] Keyboard interrupt received.")
+            print(
+                "[ENGINE] Keyboard interrupt received."
+            )
 
         finally:
 
@@ -437,8 +614,13 @@ class JarvisEngine:
                 self.voice_engine.stop()
 
             print()
-            print("[JARVIS] System shutting down.")
-            print("[JARVIS] Goodbye.")
+            print(
+                "[JARVIS] System shutting down."
+            )
+
+            print(
+                "[JARVIS] Goodbye."
+            )
 
     # ============================================================
     # LEGACY TEXT LOOP
@@ -453,7 +635,10 @@ class JarvisEngine:
         """
 
         print()
-        print("[ENGINE] Text mode active.")
+        print(
+            "[ENGINE] Text mode active."
+        )
+
         print()
 
         self.running = True
@@ -462,14 +647,18 @@ class JarvisEngine:
 
             try:
 
-                message = input("You > ").strip()
+                message = input(
+                    "You > "
+                ).strip()
 
             except KeyboardInterrupt:
 
                 print()
+
                 break
 
             if not message:
+
                 continue
 
             self.process_message(

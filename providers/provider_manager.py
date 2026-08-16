@@ -14,19 +14,66 @@ class ProviderManager:
         - Load Gemini and Ollama
         - Manage primary/fallback providers
         - Manual provider switching
-        - Automatic fallback
-        - Normal non-streaming chat
+        - Automatic provider fallback
+        - Automatic mode
+        - Normal chat
         - Universal streaming
-        - JARVIS personality integration
-        - Provider/model status reporting
+        - JARVIS personality
+        - Optional memory context
+        - Provider status
+        - Model management
+
+    Architecture:
+
+        JARVIS
+           |
+           v
+        ProviderManager
+           |
+           +------ Gemini
+           |
+           +------ Ollama
+
+    Memory architecture:
+
+        User Message
+             |
+             v
+        CommandRouter
+             |
+             v
+        MemoryCommands
+             |
+             v
+        MemoryContextBuilder
+             |
+             v
+        ProviderManager
+             |
+             +---- Personality
+             |
+             +---- Memory Context
+             |
+             +---- User Message
+             |
+             v
+        Gemini / Ollama
 
     IMPORTANT:
-        This class does NOT buffer streaming responses.
 
-        Provider.stream() -> token/chunk -> ProviderManager.stream()
-        -> caller immediately.
+        ProviderManager does NOT own memory.
 
-    This keeps the streaming pipeline as fast as possible.
+        It only receives optional memory_context and places
+        that context into the provider prompt.
+
+    IMPORTANT:
+
+        Streaming is never buffered by this class.
+
+        Provider.stream()
+            -> chunk
+            -> ProviderManager
+            -> caller
     """
 
     # ============================================================
@@ -35,16 +82,17 @@ class ProviderManager:
 
     def __init__(self):
 
+        print()
         print("[PROVIDER] Initializing ProviderManager...")
 
         # --------------------------------------------------------
-        # Configuration
+        # CONFIGURATION
         # --------------------------------------------------------
 
         self.config = Config()
 
         # --------------------------------------------------------
-        # Personality
+        # PERSONALITY
         # --------------------------------------------------------
 
         self.personality = JarvisPersonality()
@@ -55,7 +103,7 @@ class ProviderManager:
         )
 
         # --------------------------------------------------------
-        # Provider configuration
+        # PROVIDER CONFIGURATION
         # --------------------------------------------------------
 
         self.primary_name = self._get_config(
@@ -71,7 +119,7 @@ class ProviderManager:
         )
 
         # --------------------------------------------------------
-        # Load providers
+        # PROVIDERS
         # --------------------------------------------------------
 
         print("[PROVIDER] Loading providers...")
@@ -95,52 +143,42 @@ class ProviderManager:
         }
 
         # --------------------------------------------------------
-        # Validate provider configuration
+        # VALIDATION
         # --------------------------------------------------------
 
-        if self.primary_name not in self.providers:
-
-            raise ValueError(
-                f"Unknown primary provider: "
-                f"{self.primary_name}"
-            )
-
-        if self.fallback_name not in self.providers:
-
-            raise ValueError(
-                f"Unknown fallback provider: "
-                f"{self.fallback_name}"
-            )
+        self._validate_provider_configuration()
 
         # --------------------------------------------------------
-        # Provider references
+        # PROVIDER REFERENCES
         # --------------------------------------------------------
 
-        self.primary_provider = self.providers[
-            self.primary_name
-        ]
+        self.primary_provider = (
+            self.providers[self.primary_name]
+        )
 
-        self.fallback_provider = self.providers[
-            self.fallback_name
-        ]
-
-        # --------------------------------------------------------
-        # Active provider
-        # --------------------------------------------------------
-
-        self.active_provider = self.primary_provider
+        self.fallback_provider = (
+            self.providers[self.fallback_name]
+        )
 
         # --------------------------------------------------------
-        # Mode
+        # ACTIVE PROVIDER
+        # --------------------------------------------------------
+
+        self.active_provider = (
+            self.primary_provider
+        )
+
+        # --------------------------------------------------------
+        # MODE
         #
-        # False = automatic
-        # True  = manual
+        # False -> automatic mode
+        # True  -> manual mode
         # --------------------------------------------------------
 
         self.manual_mode = False
 
         # --------------------------------------------------------
-        # Model manager
+        # MODEL MANAGER
         # --------------------------------------------------------
 
         self.model_manager = ModelManager(
@@ -148,39 +186,19 @@ class ProviderManager:
         )
 
         # --------------------------------------------------------
-        # Startup information
+        # STARTUP INFORMATION
         # --------------------------------------------------------
 
-        print(
-            f"[PROVIDER] Primary : "
-            f"{self.primary_name}"
-        )
-
-        print(
-            f"[PROVIDER] Primary model: "
-            f"{self.primary_provider.get_model()}"
-        )
-
-        print(
-            f"[PROVIDER] Fallback: "
-            f"{self.fallback_name}"
-        )
-
-        print(
-            f"[PROVIDER] Fallback model: "
-            f"{self.fallback_provider.get_model()}"
-        )
-
-        print(
-            "[PROVIDER] Mode: auto"
-        )
+        self._print_startup_status()
 
         print(
             "[PROVIDER] ProviderManager ready."
         )
 
+        print()
+
     # ============================================================
-    # CONFIGURATION HELPER
+    # CONFIGURATION
     # ============================================================
 
     def _get_config(
@@ -190,10 +208,7 @@ class ProviderManager:
         default=None
     ):
         """
-        Safely retrieve configuration values.
-
-        Falls back to the supplied default if configuration
-        lookup fails or returns None.
+        Safely retrieve a configuration value.
         """
 
         try:
@@ -216,6 +231,55 @@ class ProviderManager:
 
         return default
 
+    # ------------------------------------------------------------
+
+    def _validate_provider_configuration(self):
+        """
+        Validate primary and fallback provider names.
+        """
+
+        if self.primary_name not in self.providers:
+
+            raise ValueError(
+                f"Unknown primary provider: "
+                f"{self.primary_name}"
+            )
+
+        if self.fallback_name not in self.providers:
+
+            raise ValueError(
+                f"Unknown fallback provider: "
+                f"{self.fallback_name}"
+            )
+
+    # ------------------------------------------------------------
+
+    def _print_startup_status(self):
+
+        print(
+            f"[PROVIDER] Primary: "
+            f"{self.primary_name}"
+        )
+
+        print(
+            f"[PROVIDER] Primary model: "
+            f"{self.primary_provider.get_model()}"
+        )
+
+        print(
+            f"[PROVIDER] Fallback: "
+            f"{self.fallback_name}"
+        )
+
+        print(
+            f"[PROVIDER] Fallback model: "
+            f"{self.fallback_provider.get_model()}"
+        )
+
+        print(
+            "[PROVIDER] Mode: auto"
+        )
+
     # ============================================================
     # PERSONALITY
     # ============================================================
@@ -236,19 +300,91 @@ class ProviderManager:
 
         return self.personality.get_system_prompt()
 
-    # ------------------------------------------------------------
+    # ============================================================
+    # PROMPT CONSTRUCTION
+    # ============================================================
 
     def build_prompt(
         self,
-        message
+        message,
+        memory_context=None
     ):
         """
-        Build the JARVIS personality-aware prompt.
+        Build the final prompt sent to the provider.
+
+        Structure:
+
+            JARVIS Personality
+                    +
+            Optional Memory Context
+                    +
+            User Message
         """
 
-        return self.personality.build_prompt(
+        if message is None:
+
+            raise ValueError(
+                "Message cannot be None."
+            )
+
+        message = str(
+            message
+        ).strip()
+
+        if not message:
+
+            return ""
+
+        # --------------------------------------------------------
+        # PERSONALITY
+        # --------------------------------------------------------
+
+        prompt = self.personality.build_prompt(
             message
         )
+
+        # --------------------------------------------------------
+        # MEMORY
+        # --------------------------------------------------------
+
+        if memory_context:
+
+            memory_context = str(
+                memory_context
+            ).strip()
+
+            if memory_context:
+
+                prompt += (
+                    "\n\n"
+                    "==============================\n"
+                    "USER MEMORY CONTEXT\n"
+                    "==============================\n\n"
+
+                    "The following information was stored "
+                    "from previous interactions with the user.\n\n"
+
+                    f"{memory_context}\n\n"
+
+                    "==============================\n"
+                    "MEMORY INSTRUCTIONS\n"
+                    "==============================\n\n"
+
+                    "Use the stored information as background "
+                    "knowledge when relevant.\n\n"
+
+                    "Do not blindly list all stored information.\n\n"
+
+                    "Do not mention the internal memory system "
+                    "or memory context to the user.\n\n"
+
+                    "Only use memories relevant to the user's "
+                    "current request.\n\n"
+
+                    "Answer naturally as JARVIS.\n"
+                )
+
+        return prompt
 
     # ============================================================
     # PROVIDER INFORMATION
@@ -282,11 +418,11 @@ class ProviderManager:
 
     def get_mode(self):
 
-        return (
-            "manual"
-            if self.manual_mode
-            else "auto"
-        )
+        if self.manual_mode:
+
+            return "manual"
+
+        return "auto"
 
     # ============================================================
     # MANUAL PROVIDER SWITCHING
@@ -299,8 +435,11 @@ class ProviderManager:
         """
         Manually select a provider.
 
-        Once manually selected, automatic fallback is disabled
-        until enable_auto_mode() is called.
+        Manual mode disables automatic fallback.
+
+        Example:
+
+            set_provider("ollama")
         """
 
         if provider_name is None:
@@ -309,11 +448,15 @@ class ProviderManager:
                 "Provider name cannot be None."
             )
 
-        provider_name = (
-            str(provider_name)
-            .strip()
-            .lower()
-        )
+        provider_name = str(
+            provider_name
+        ).strip().lower()
+
+        if not provider_name:
+
+            raise ValueError(
+                "Provider name cannot be empty."
+            )
 
         if provider_name not in self.providers:
 
@@ -346,7 +489,7 @@ class ProviderManager:
 
     def enable_auto_mode(self):
         """
-        Return to automatic primary/fallback operation.
+        Enable automatic primary/fallback mode.
         """
 
         self.manual_mode = False
@@ -374,12 +517,15 @@ class ProviderManager:
         return self.active_provider
 
     # ============================================================
-    # INTERNAL SWITCHING
+    # INTERNAL PROVIDER SWITCHING
     # ============================================================
 
     def switch_to_primary(self):
 
-        if self.active_provider is not self.primary_provider:
+        if (
+            self.active_provider
+            is not self.primary_provider
+        ):
 
             print(
                 f"[PROVIDER] Switching -> "
@@ -394,7 +540,10 @@ class ProviderManager:
 
     def switch_to_fallback(self):
 
-        if self.active_provider is not self.fallback_provider:
+        if (
+            self.active_provider
+            is not self.fallback_provider
+        ):
 
             print(
                 f"[PROVIDER] Switching -> "
@@ -411,15 +560,19 @@ class ProviderManager:
 
     def chat(
         self,
-        message
+        message,
+        memory_context=None
     ):
         """
-        Normal non-streaming request.
+        Execute a normal non-streaming request.
 
-        This waits for the provider to finish the complete
-        response.
+        Parameters:
 
-        For the voice/GUI live response pipeline, prefer stream().
+            message:
+                The user's actual message.
+
+            memory_context:
+                Optional context generated by the memory system.
         """
 
         if message is None:
@@ -428,18 +581,21 @@ class ProviderManager:
                 "Message cannot be None."
             )
 
-        message = str(message).strip()
+        message = str(
+            message
+        ).strip()
 
         if not message:
 
             return ""
 
         # --------------------------------------------------------
-        # Build personality prompt
+        # BUILD PROMPT
         # --------------------------------------------------------
 
         prompt = self.build_prompt(
-            message
+            message,
+            memory_context=memory_context
         )
 
         # ========================================================
@@ -448,14 +604,17 @@ class ProviderManager:
 
         if self.manual_mode:
 
-            print(
-                f"[PROVIDER] Chat -> "
-                f"{self.active_provider.get_name()} "
-                f"/ "
-                f"{self.active_provider.get_model()}"
+            provider = (
+                self.active_provider
             )
 
-            return self.active_provider.chat(
+            print(
+                f"[PROVIDER] Chat -> "
+                f"{provider.get_name()} / "
+                f"{provider.get_model()}"
+            )
+
+            return provider.chat(
                 prompt
             )
 
@@ -465,16 +624,19 @@ class ProviderManager:
 
         self.switch_to_primary()
 
+        provider = (
+            self.active_provider
+        )
+
         print(
             f"[PROVIDER] Chat -> "
-            f"{self.active_provider.get_name()} "
-            f"/ "
-            f"{self.active_provider.get_model()}"
+            f"{provider.get_name()} / "
+            f"{provider.get_model()}"
         )
 
         try:
 
-            return self.active_provider.chat(
+            return provider.chat(
                 prompt
             )
 
@@ -485,35 +647,38 @@ class ProviderManager:
                 f"{primary_error}"
             )
 
-            # ----------------------------------------------------
-            # Fallback
-            # ----------------------------------------------------
+        # --------------------------------------------------------
+        # FALLBACK
+        # --------------------------------------------------------
 
-            self.switch_to_fallback()
+        self.switch_to_fallback()
 
-            print(
-                f"[PROVIDER] Fallback chat -> "
-                f"{self.active_provider.get_name()} "
-                f"/ "
-                f"{self.active_provider.get_model()}"
+        provider = (
+            self.active_provider
+        )
+
+        print(
+            f"[PROVIDER] Fallback chat -> "
+            f"{provider.get_name()} / "
+            f"{provider.get_model()}"
+        )
+
+        try:
+
+            return provider.chat(
+                prompt
             )
 
-            try:
+        except Exception as fallback_error:
 
-                return self.active_provider.chat(
-                    prompt
-                )
+            print(
+                f"[PROVIDER] Fallback failed: "
+                f"{fallback_error}"
+            )
 
-            except Exception as fallback_error:
-
-                print(
-                    f"[PROVIDER] Fallback failed: "
-                    f"{fallback_error}"
-                )
-
-                raise RuntimeError(
-                    "No AI providers are available."
-                ) from fallback_error
+            raise RuntimeError(
+                "No AI providers are available."
+            ) from fallback_error
 
     # ============================================================
     # UNIVERSAL STREAMING
@@ -521,30 +686,15 @@ class ProviderManager:
 
     def stream(
         self,
-        message
+        message,
+        memory_context=None
     ):
         """
         Universal streaming interface.
 
-        IMPORTANT:
+        No response buffering occurs here.
 
-        This function does NOT collect the response.
-
-        Every chunk is yielded immediately.
-
-        Pipeline:
-
-            User
-              ↓
-            ProviderManager
-              ↓
-            Gemini/Ollama
-              ↓
-            StreamChunk
-              ↓
-            GUI / Voice / TTS
-
-        This is critical for low-latency JARVIS responses.
+        Each provider chunk is yielded immediately.
         """
 
         if message is None:
@@ -553,18 +703,21 @@ class ProviderManager:
                 "Message cannot be None."
             )
 
-        message = str(message).strip()
+        message = str(
+            message
+        ).strip()
 
         if not message:
 
             return
 
         # --------------------------------------------------------
-        # Build personality prompt once
+        # BUILD PROMPT ONCE
         # --------------------------------------------------------
 
         prompt = self.build_prompt(
-            message
+            message,
+            memory_context=memory_context
         )
 
         # ========================================================
@@ -573,22 +726,15 @@ class ProviderManager:
 
         if self.manual_mode:
 
-            provider = self.active_provider
+            provider = (
+                self.active_provider
+            )
 
             print(
                 f"[PROVIDER] Streaming -> "
-                f"{provider.get_name()} "
-                f"/ "
+                f"{provider.get_name()} / "
                 f"{provider.get_model()}"
             )
-
-            # ----------------------------------------------------
-            # IMPORTANT:
-            #
-            # yield immediately.
-            #
-            # No buffering.
-            # ----------------------------------------------------
 
             for chunk in provider.stream(
                 prompt
@@ -604,12 +750,13 @@ class ProviderManager:
 
         self.switch_to_primary()
 
-        provider = self.active_provider
+        provider = (
+            self.active_provider
+        )
 
         print(
             f"[PROVIDER] Streaming -> "
-            f"{provider.get_name()} "
-            f"/ "
+            f"{provider.get_name()} / "
             f"{provider.get_model()}"
         )
 
@@ -623,10 +770,8 @@ class ProviderManager:
                 prompt
             ):
 
-                # -----------------------------------------------
-                # Immediately forward chunk.
-                # -----------------------------------------------
-
+                # IMPORTANT:
+                # Forward immediately.
                 yield chunk
 
             return
@@ -635,11 +780,9 @@ class ProviderManager:
 
             print(
                 f"[PROVIDER] "
-                f"{provider.get_name()} streaming failed:"
-            )
-
-            print(
-                f"[ERROR] {primary_error}"
+                f"{provider.get_name()} "
+                f"streaming failed: "
+                f"{primary_error}"
             )
 
         # ========================================================
@@ -648,12 +791,13 @@ class ProviderManager:
 
         self.switch_to_fallback()
 
-        provider = self.active_provider
+        provider = (
+            self.active_provider
+        )
 
         print(
             f"[PROVIDER] Fallback streaming -> "
-            f"{provider.get_name()} "
-            f"/ "
+            f"{provider.get_name()} / "
             f"{provider.get_model()}"
         )
 
@@ -663,10 +807,8 @@ class ProviderManager:
                 prompt
             ):
 
-                # -----------------------------------------------
-                # Immediately forward fallback chunks.
-                # -----------------------------------------------
-
+                # IMPORTANT:
+                # Forward fallback chunks immediately.
                 yield chunk
 
             return
@@ -676,11 +818,8 @@ class ProviderManager:
             print(
                 f"[PROVIDER] "
                 f"{provider.get_name()} "
-                f"streaming also failed:"
-            )
-
-            print(
-                f"[ERROR] {fallback_error}"
+                f"streaming failed: "
+                f"{fallback_error}"
             )
 
             raise RuntimeError(
@@ -694,24 +833,26 @@ class ProviderManager:
     def get_status(self):
         """
         Return complete provider status.
-
-        Useful for:
-
-            GET /provider
-            GUI status display
-            debugging
-            voice system
         """
 
         return {
-            "provider": self.get_provider_name(),
-            "model": self.get_model(),
+            "provider":
+                self.get_provider_name(),
 
-            "mode": self.get_mode(),
-            "manual_mode": self.manual_mode,
+            "model":
+                self.get_model(),
 
-            "primary": self.primary_name,
-            "fallback": self.fallback_name,
+            "mode":
+                self.get_mode(),
+
+            "manual_mode":
+                self.manual_mode,
+
+            "primary":
+                self.primary_name,
+
+            "fallback":
+                self.fallback_name,
 
             "primary_model":
                 self.primary_provider.get_model(),
@@ -739,7 +880,7 @@ class ProviderManager:
         model_name
     ):
         """
-        Change the model of a specific provider.
+        Change the model used by a provider.
         """
 
         if not provider_name:
@@ -754,16 +895,13 @@ class ProviderManager:
                 "Model name cannot be empty."
             )
 
-        provider_name = (
-            str(provider_name)
-            .strip()
-            .lower()
-        )
+        provider_name = str(
+            provider_name
+        ).strip().lower()
 
-        model_name = (
-            str(model_name)
-            .strip()
-        )
+        model_name = str(
+            model_name
+        ).strip()
 
         if provider_name not in self.providers:
 
@@ -772,9 +910,9 @@ class ProviderManager:
                 f"{provider_name}"
             )
 
-        provider = self.providers[
-            provider_name
-        ]
+        provider = (
+            self.providers[provider_name]
+        )
 
         provider.set_model(
             model_name
@@ -797,19 +935,20 @@ class ProviderManager:
         provider_name=None
     ):
         """
-        List installed/available models.
+        List models.
 
-        If provider_name is omitted, models for every provider
-        are returned.
+        If provider_name is provided:
+            return models for that provider.
+
+        Otherwise:
+            return models for every provider.
         """
 
         if provider_name is not None:
 
-            provider_name = (
-                str(provider_name)
-                .strip()
-                .lower()
-            )
+            provider_name = str(
+                provider_name
+            ).strip().lower()
 
             if provider_name not in self.providers:
 
@@ -818,19 +957,21 @@ class ProviderManager:
                     f"{provider_name}"
                 )
 
-            provider = self.providers[
+            return self.providers[
                 provider_name
-            ]
-
-            return provider.list_models()
+            ].list_models()
 
         result = {}
 
-        for name, provider in self.providers.items():
+        for name, provider in (
+            self.providers.items()
+        ):
 
             try:
 
-                result[name] = provider.list_models()
+                result[name] = (
+                    provider.list_models()
+                )
 
             except Exception as error:
 
@@ -852,8 +993,23 @@ class ProviderManager:
         provider_name,
         model_name
     ):
+        """
+        Check whether a model exists for a provider.
+        """
+
+        if provider_name is None:
+
+            return False
+
+        provider_name = str(
+            provider_name
+        ).strip().lower()
 
         if provider_name not in self.providers:
+
+            return False
+
+        if not model_name:
 
             return False
 
