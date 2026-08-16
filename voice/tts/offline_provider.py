@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import wave
 
 import winsound
@@ -28,10 +29,16 @@ class OfflineTTS:
             )
 
         self.model_path = model_path
-
         self.length_scale = length_scale
-
         self.volume = volume
+
+        # ====================================================
+        # PLAYBACK STATE
+        # ====================================================
+
+        self.playback_lock = threading.Lock()
+
+        self.playback_active = False
 
         # ====================================================
         # VERIFY MODEL
@@ -48,14 +55,6 @@ class OfflineTTS:
 
         # ====================================================
         # LOAD PIPER ONCE
-        #
-        # IMPORTANT:
-        # Piper must stay loaded in memory.
-        #
-        # DO NOT launch:
-        # python -m piper
-        #
-        # for every sentence.
         # ====================================================
 
         print()
@@ -100,10 +99,6 @@ class OfflineTTS:
         if not text:
             return None
 
-        # ====================================================
-        # TEMPORARY AUDIO DIRECTORY
-        # ====================================================
-
         temp_dir = tempfile.mkdtemp(
             prefix="jarvis_tts_"
         )
@@ -121,10 +116,6 @@ class OfflineTTS:
 
             first_chunk = True
 
-            # =================================================
-            # USE THE ALREADY LOADED PIPER MODEL
-            # =================================================
-
             with wave.open(
                 output_file,
                 "wb",
@@ -133,10 +124,6 @@ class OfflineTTS:
                 for audio_chunk in (
                     self.voice.synthesize(text)
                 ):
-
-                    # -----------------------------------------
-                    # WAV FORMAT
-                    # -----------------------------------------
 
                     if first_chunk:
 
@@ -154,17 +141,9 @@ class OfflineTTS:
 
                         first_chunk = False
 
-                    # -----------------------------------------
-                    # AUDIO DATA
-                    # -----------------------------------------
-
                     wav_file.writeframes(
                         audio_chunk.audio_int16_bytes
                     )
-
-            # =================================================
-            # VERIFY OUTPUT
-            # =================================================
 
             if (
                 first_chunk
@@ -200,14 +179,85 @@ class OfflineTTS:
         ):
             return
 
+        with self.playback_lock:
+
+            self.playback_active = True
+
         print(
             f"[TTS] Playing: {filename}"
         )
 
-        winsound.PlaySound(
-            filename,
-            winsound.SND_FILENAME,
+        try:
+
+            winsound.PlaySound(
+                filename,
+                winsound.SND_FILENAME,
+            )
+
+        except Exception as error:
+
+            print(
+                "[TTS] Playback error: "
+                f"{error}"
+            )
+
+        finally:
+
+            with self.playback_lock:
+
+                self.playback_active = False
+
+    # ========================================================
+    # STOP
+    # ========================================================
+
+    def stop(self):
+
+        with self.playback_lock:
+
+            was_playing = (
+                self.playback_active
+            )
+
+        if not was_playing:
+            return
+
+        print(
+            "[TTS] Stopping playback..."
         )
+
+        try:
+
+            # Passing None stops the currently
+            # playing winsound audio immediately.
+
+            winsound.PlaySound(
+                None,
+                winsound.SND_PURGE,
+            )
+
+        except Exception as error:
+
+            print(
+                "[TTS] Playback stop error: "
+                f"{error}"
+            )
+
+        finally:
+
+            with self.playback_lock:
+
+                self.playback_active = False
+
+    # ========================================================
+    # IS PLAYING
+    # ========================================================
+
+    def is_playing(self):
+
+        with self.playback_lock:
+
+            return self.playback_active
 
     # ========================================================
     # CLEANUP
@@ -224,10 +274,6 @@ class OfflineTTS:
                 filename
             )
 
-            # -----------------------------------------------
-            # Delete WAV
-            # -----------------------------------------------
-
             if os.path.exists(
                 filename
             ):
@@ -235,10 +281,6 @@ class OfflineTTS:
                 os.remove(
                     filename
                 )
-
-            # -----------------------------------------------
-            # Delete temporary directory
-            # -----------------------------------------------
 
             if (
                 directory
@@ -282,21 +324,6 @@ class OfflineTTS:
             self.cleanup(
                 filename
             )
-
-    # ========================================================
-    # STOP
-    # ========================================================
-
-    def stop(self):
-
-        # ----------------------------------------------------
-        # Intentionally empty.
-        #
-        # The VoiceAssistant controls response/TTS lifecycle.
-        # We do not terminate Piper here.
-        # ----------------------------------------------------
-
-        pass
 
     # ========================================================
     # PROVIDER INFO

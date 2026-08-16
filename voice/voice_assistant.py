@@ -1,5 +1,12 @@
 import queue
+import re
 import threading
+import time
+import wave
+
+import numpy as np
+import sounddevice as sd
+import winsound
 
 from voice.microphone import MicrophoneManager
 from voice.audio import AudioNormalizer
@@ -22,61 +29,77 @@ class VoiceAssistant:
 
         Microphone
             ↓
-        Audio
+        AudioNormalizer
             ↓
-        VAD
+        Silero VAD
             ↓
-        Speech Capture
+        SpeechCapture
             ↓
         Whisper STT
             ↓
-        Intent
+        IntentParser
             ↓
-        ProviderManager
+        CommandRouter / ProviderManager
             ↓
         LLM STREAM
             ↓
-        GUI receives text immediately
+        GUI callback
             ↓
-        Small TTS chunks
+        FAST TTS STREAM
             ↓
-        Piper synthesis
+        Piper
             ↓
         Ordered playback
 
-    IMPORTANT:
+    INTERRUPTION:
 
-    The LLM does NOT have to finish generating before
-    TTS starts.
+        While JARVIS is speaking, a separate short-lived
+        microphone listener watches for deliberate commands.
 
-    As soon as enough useful text is available, it is
-    sent to the TTS pipeline.
+        "Jarvis"
+        "Stop"
+        "Jarvis stop"
+        "Stop Jarvis"
 
-    The goal is:
+        immediately stop playback.
 
-        GENERATE → SPEAK
-        GENERATE → SPEAK
-        GENERATE → SPEAK
-
-    instead of:
-
-        GENERATE EVERYTHING
-                ↓
-        SPEAK EVERYTHING
+    Normal/long speech is ignored.
     """
 
     # ======================================================
-    # TTS STREAMING SETTINGS
+    # FAST TTS
     # ======================================================
 
-    # Minimum amount of text before an early TTS chunk
-    # can be released.
+    FIRST_TTS_WORDS = 4
+    MIN_FIRST_TTS_WORDS = 3
 
-    MIN_STREAM_CHARS = 45
+    FOLLOWUP_MIN_WORDS = 8
+    FOLLOWUP_TARGET_WORDS = 12
 
-    # Target size of an early streaming chunk.
+    # ======================================================
+    # INTERRUPTION
+    # ======================================================
 
-    TARGET_STREAM_CHARS = 60
+    INTERRUPT_WORDS = {
+        "jarvis",
+        "stop",
+    }
+
+    MAX_INTERRUPT_WORDS = 5
+
+    INTERRUPT_SAMPLE_RATE = 16000
+    INTERRUPT_CHANNELS = 1
+    INTERRUPT_BLOCK_SIZE = 512
+
+    # Whisper gets a small rolling amount of audio.
+    INTERRUPT_TRANSCRIBE_SECONDS = 0.60
+
+    # Give the speaker/microphone a tiny settling period.
+    INTERRUPT_START_DELAY = 0.35
+
+    # ======================================================
+    # INIT
+    # ======================================================
 
     def __init__(
         self,
@@ -110,7 +133,7 @@ class VoiceAssistant:
             self.provider_manager = provider_manager
 
         # ==================================================
-        # RESPONSE CALLBACK
+        # CALLBACK
         # ==================================================
 
         self.response_callback = response_callback
@@ -133,6 +156,8 @@ class VoiceAssistant:
             raise RuntimeError(
                 "No microphone found."
             )
+
+        self.active_microphone = active
 
         print(
             f"[MIC] Using: {active['name']}"
@@ -202,17 +227,15 @@ class VoiceAssistant:
             volume=1.0,
         )
 
+        self.speech_formatter = SpeechFormatter()
+
         # ==================================================
-        # TTS PIPELINE
+        # TTS THREAD CONTROL
         # ==================================================
 
         self.tts_shutdown = threading.Event()
 
-        # Text waiting to be synthesized.
-
         self.synthesis_queue = queue.Queue()
-
-        # Audio waiting for ordered playback.
 
         self.playback_condition = (
             threading.Condition()
@@ -220,8 +243,9 @@ class VoiceAssistant:
 
         self.pending_audio = {}
 
-        # IDs guarantee that audio plays in the same
-        # order that the LLM generated it.
+        # ==================================================
+        # AUDIO ORDER
+        # ==================================================
 
         self.next_speech_id = 0
 
@@ -230,19 +254,52 @@ class VoiceAssistant:
         self.playback_finished_id = -1
 
         # ==================================================
+        # RESPONSE STATE
+        # ==================================================
+
+        self.running = False
+
+        self.processing = False
+
+        self.shutdown_requested = False
+
+        self.speaking = threading.Event()
+
+        # Set when user says "Jarvis" / "stop".
+        self.interrupt_event = threading.Event()
+
+        # Prevent additional generated chunks from entering TTS.
+        self.response_cancelled = threading.Event()
+
+        # ==================================================
+        # INTERRUPTION LISTENER
+        # ==================================================
+
+        self.interrupt_listener_stop = (
+            threading.Event()
+        )
+
+        self.interrupt_thread = None
+
+        # ==================================================
+        # STREAMING STATE
+        # ==================================================
+
+        self.stream_tts_started = False
+
+        # ==================================================
         # SYNTHESIS WORKERS
         # ==================================================
 
         self.synthesis_workers = []
 
-        # Two workers allow later chunks to be synthesized
-        # while an earlier chunk is being prepared.
-
         for index in range(2):
 
             worker = threading.Thread(
                 target=self._synthesis_worker,
-                name=f"JARVIS-TTS-Synthesis-{index}",
+                name=(
+                    f"JARVIS-TTS-Synthesis-{index}"
+                ),
                 daemon=True,
             )
 
@@ -269,12 +326,6 @@ class VoiceAssistant:
         )
 
         # ==================================================
-        # FORMATTER
-        # ==================================================
-
-        self.speech_formatter = SpeechFormatter()
-
-        # ==================================================
         # COMMAND SYSTEM
         # ==================================================
 
@@ -290,18 +341,14 @@ class VoiceAssistant:
         )
 
         # ==================================================
-        # STATE
+        # READY
         # ==================================================
-
-        self.running = False
-
-        self.processing = False
-
-        self.shutdown_requested = False
 
         print()
         print("=" * 60)
-        print("[VOICE] JARVIS voice assistant ready.")
+        print(
+            "[VOICE] JARVIS voice assistant ready."
+        )
         print("=" * 60)
         print()
 
@@ -317,7 +364,7 @@ class VoiceAssistant:
         self.response_callback = callback
 
     # ======================================================
-    # EMIT RESPONSE
+    # GUI RESPONSE
     # ======================================================
 
     def _emit_response_chunk(
@@ -337,20 +384,474 @@ class VoiceAssistant:
                 str(chunk)
             )
 
-        except Exception as e:
+        except Exception as error:
 
             print(
-                f"[VOICE CALLBACK ERROR] {e}"
+                f"[VOICE CALLBACK ERROR] "
+                f"{error}"
             )
 
     # ======================================================
-    # TTS SYNTHESIS WORKER
+    # INTERRUPTION COMMAND FILTER
     # ======================================================
 
-    def _synthesis_worker(self):
+    @classmethod
+    def _is_interrupt_command(
+        cls,
+        text,
+    ):
+        """
+        Only accept short interruption commands.
+
+        ACCEPT:
+
+            jarvis
+            stop
+            jarvis stop
+            stop jarvis
+
+        REJECT:
+
+            "hey jarvis can you tell me..."
+            "I was talking about Jarvis..."
+            long/random conversations
+        """
+
+        if not text:
+            return False
+
+        text = str(text).lower().strip()
+
+        text = re.sub(
+            r"[^a-zA-Z0-9\s]",
+            " ",
+            text,
+        )
+
+        text = re.sub(
+            r"\s+",
+            " ",
+            text,
+        ).strip()
+
+        if not text:
+            return False
+
+        words = text.split()
+
+        if len(words) > cls.MAX_INTERRUPT_WORDS:
+            return False
+
+        return any(
+            word in cls.INTERRUPT_WORDS
+            for word in words
+        )
+
+    # ======================================================
+    # MICROPHONE DEVICE
+    # ======================================================
+
+    def _get_interrupt_device(self):
+
+        active = self.active_microphone
+
+        if not isinstance(
+            active,
+            dict,
+        ):
+
+            return None
+
+        if "index" in active:
+
+            return active["index"]
+
+        if "device" in active:
+
+            return active["device"]
+
+        return None
+
+    # ======================================================
+    # INTERRUPTION LISTENER
+    # ======================================================
+
+    def _interrupt_listener_worker(
+        self,
+    ):
 
         print(
-            f"[TTS] Synthesis worker ready: "
+            "[INTERRUPT] Listener started."
+        )
+
+        audio_buffer = []
+
+        started_at = (
+            time.monotonic()
+        )
+
+        last_transcription = (
+            time.monotonic()
+        )
+
+        device = (
+            self._get_interrupt_device()
+        )
+
+        def callback(
+            indata,
+            frames,
+            callback_time,
+            status,
+        ):
+
+            if (
+                self.interrupt_listener_stop
+                .is_set()
+            ):
+
+                raise sd.CallbackStop
+
+            audio_buffer.append(
+                np.asarray(
+                    indata[:, 0],
+                    dtype=np.float32,
+                ).copy()
+            )
+
+        try:
+
+            with sd.InputStream(
+                samplerate=(
+                    self.INTERRUPT_SAMPLE_RATE
+                ),
+                channels=(
+                    self.INTERRUPT_CHANNELS
+                ),
+                dtype="float32",
+                blocksize=(
+                    self.INTERRUPT_BLOCK_SIZE
+                ),
+                device=device,
+                callback=callback,
+            ):
+
+                while (
+                    not self.interrupt_listener_stop
+                    .is_set()
+                    and not self.tts_shutdown.is_set()
+                    and not self.interrupt_event.is_set()
+                ):
+
+                    time.sleep(0.05)
+
+                    # Give audio playback time to begin.
+                    if (
+                        time.monotonic()
+                        - started_at
+                        < self.INTERRUPT_START_DELAY
+                    ):
+
+                        continue
+
+                    # Don't transcribe constantly.
+                    if (
+                        time.monotonic()
+                        - last_transcription
+                        < self.INTERRUPT_TRANSCRIBE_SECONDS
+                    ):
+
+                        continue
+
+                    if not audio_buffer:
+
+                        continue
+
+                    samples = np.concatenate(
+                        audio_buffer
+                    )
+
+                    audio_buffer.clear()
+
+                    last_transcription = (
+                        time.monotonic()
+                    )
+
+                    # Too little audio.
+                    if len(samples) < 2400:
+
+                        continue
+
+                    try:
+
+                        text = (
+                            self.stt.transcribe(
+                                samples
+                            )
+                        )
+
+                    except Exception as error:
+
+                        print(
+                            "[INTERRUPT STT ERROR] "
+                            f"{error}"
+                        )
+
+                        continue
+
+                    if not text:
+
+                        continue
+
+                    text = (
+                        str(text)
+                        .strip()
+                    )
+
+                    print(
+                        f"[INTERRUPT] Heard: "
+                        f"{text}"
+                    )
+
+                    if self._is_interrupt_command(
+                        text
+                    ):
+
+                        print()
+                        print(
+                            "=" * 60
+                        )
+                        print(
+                            "[INTERRUPT] "
+                            "🛑 INTERRUPTION DETECTED"
+                        )
+                        print(
+                            "=" * 60
+                        )
+
+                        self.interrupt_event.set()
+
+                        self.response_cancelled.set()
+
+                        # Immediately kill current Windows audio.
+                        self._stop_audio_now()
+
+                        break
+
+        except Exception as error:
+
+            print(
+                "[INTERRUPT] Listener error: "
+                f"{error}"
+            )
+
+        finally:
+
+            print(
+                "[INTERRUPT] Listener exited."
+            )
+
+    # ======================================================
+    # START INTERRUPTION LISTENER
+    # ======================================================
+
+    def _start_interrupt_listener(
+        self,
+    ):
+
+        if (
+            self.interrupt_thread
+            and self.interrupt_thread.is_alive()
+        ):
+
+            return
+
+        self.interrupt_event.clear()
+
+        self.interrupt_listener_stop.clear()
+
+        self.interrupt_thread = (
+            threading.Thread(
+                target=(
+                    self._interrupt_listener_worker
+                ),
+                name="JARVIS-Interrupt-Listener",
+                daemon=True,
+            )
+        )
+
+        self.interrupt_thread.start()
+
+    # ======================================================
+    # STOP INTERRUPTION LISTENER
+    # ======================================================
+
+    def _stop_interrupt_listener(
+        self,
+    ):
+
+        self.interrupt_listener_stop.set()
+
+        thread = self.interrupt_thread
+
+        if (
+            thread
+            and thread.is_alive()
+        ):
+
+            thread.join(
+                timeout=0.5
+            )
+
+        self.interrupt_thread = None
+
+    # ======================================================
+    # IMMEDIATE AUDIO STOP
+    # ======================================================
+
+    def _stop_audio_now(
+        self,
+    ):
+
+        try:
+
+            winsound.PlaySound(
+                None,
+                winsound.SND_PURGE,
+            )
+
+        except Exception as error:
+
+            print(
+                "[TTS] Audio stop warning: "
+                f"{error}"
+            )
+
+        # TextToSpeech.stop() is also called in case a
+        # future provider implements its own stop mechanism.
+
+        try:
+
+            self.tts.stop()
+
+        except Exception:
+
+            pass
+
+    # ======================================================
+    # CLEAR TTS QUEUES
+    # ======================================================
+
+    def _clear_tts_queues(
+        self,
+    ):
+
+        # --------------------------------------------------
+        # SYNTHESIS QUEUE
+        # --------------------------------------------------
+
+        while True:
+
+            try:
+
+                self.synthesis_queue.get_nowait()
+
+                self.synthesis_queue.task_done()
+
+            except queue.Empty:
+
+                break
+
+        # --------------------------------------------------
+        # PENDING AUDIO
+        # --------------------------------------------------
+
+        with self.playback_condition:
+
+            files = list(
+                self.pending_audio.values()
+            )
+
+            self.pending_audio.clear()
+
+            self.playback_condition.notify_all()
+
+        # --------------------------------------------------
+        # CLEANUP
+        # --------------------------------------------------
+
+        for audio_file in files:
+
+            if not audio_file:
+
+                continue
+
+            try:
+
+                self.tts.cleanup(
+                    audio_file
+                )
+
+            except Exception:
+
+                pass
+
+    # ======================================================
+    # HANDLE INTERRUPTION
+    # ======================================================
+
+    def _handle_interruption(
+        self,
+    ):
+
+        if not self.interrupt_event.is_set():
+
+            return False
+
+        print()
+        print("=" * 60)
+        print(
+            "[VOICE] JARVIS RESPONSE INTERRUPTED"
+        )
+        print("=" * 60)
+
+        self.response_cancelled.set()
+
+        # Stop speaker immediately.
+        self._stop_audio_now()
+
+        # Stop microphone interruption worker.
+        self._stop_interrupt_listener()
+
+        # Throw away future audio.
+        self._clear_tts_queues()
+
+        self.speaking.clear()
+
+        with self.playback_condition:
+
+            self.playback_finished_id = (
+                self.next_speech_id - 1
+            )
+
+            self.playback_condition.notify_all()
+
+        print(
+            "[VOICE] Ready for next command."
+        )
+
+        return True
+
+    # ======================================================
+    # SYNTHESIS WORKER
+    # ======================================================
+
+    def _synthesis_worker(
+        self,
+    ):
+
+        print(
+            "[TTS] Synthesis worker ready: "
             f"{threading.current_thread().name}"
         )
 
@@ -358,8 +859,10 @@ class VoiceAssistant:
 
             try:
 
-                item = self.synthesis_queue.get(
-                    timeout=0.1
+                item = (
+                    self.synthesis_queue.get(
+                        timeout=0.1
+                    )
                 )
 
             except queue.Empty:
@@ -378,15 +881,40 @@ class VoiceAssistant:
 
             try:
 
+                if self.interrupt_event.is_set():
+
+                    continue
+
                 print()
                 print(
-                    f"[TTS] Synthesizing #{speech_id}: "
+                    f"[TTS] Synthesizing "
+                    f"#{speech_id}: "
                     f"{text}"
                 )
 
-                audio_file = self.tts.synthesize(
-                    text
+                audio_file = (
+                    self.tts.synthesize(
+                        text
+                    )
                 )
+
+                if (
+                    self.interrupt_event.is_set()
+                ):
+
+                    if audio_file:
+
+                        try:
+
+                            self.tts.cleanup(
+                                audio_file
+                            )
+
+                        except Exception:
+
+                            pass
+
+                    continue
 
                 with self.playback_condition:
 
@@ -396,17 +924,14 @@ class VoiceAssistant:
 
                     self.playback_condition.notify_all()
 
-            except Exception as e:
+            except Exception as error:
 
                 print()
                 print(
-                    f"[TTS SYNTHESIS ERROR] "
-                    f"#{speech_id}: {e}"
+                    "[TTS SYNTHESIS ERROR] "
+                    f"#{speech_id}: "
+                    f"{error}"
                 )
-
-                # Even if synthesis fails, mark this
-                # ID as completed so later audio doesn't
-                # get stuck forever.
 
                 with self.playback_condition:
 
@@ -421,10 +946,44 @@ class VoiceAssistant:
                 self.synthesis_queue.task_done()
 
     # ======================================================
+    # WAV DURATION
+    # ======================================================
+
+    @staticmethod
+    def _wav_duration(
+        filename,
+    ):
+
+        try:
+
+            with wave.open(
+                filename,
+                "rb",
+            ) as wav:
+
+                frames = wav.getnframes()
+
+                rate = wav.getframerate()
+
+                if rate <= 0:
+
+                    return 0.0
+
+                return (
+                    frames / float(rate)
+                )
+
+        except Exception:
+
+            return 0.0
+
+    # ======================================================
     # PLAYBACK WORKER
     # ======================================================
 
-    def _playback_worker(self):
+    def _playback_worker(
+        self,
+    ):
 
         print(
             "[TTS] Playback worker ready."
@@ -441,7 +1000,7 @@ class VoiceAssistant:
                 ):
 
                     self.playback_condition.wait(
-                        timeout=0.1
+                        timeout=0.05
                     )
 
                 if self.tts_shutdown.is_set():
@@ -460,11 +1019,35 @@ class VoiceAssistant:
 
                 self.next_playback_id += 1
 
-            # ==================================================
-            # PLAY AUDIO
-            # ==================================================
+            if (
+                self.interrupt_event.is_set()
+            ):
+
+                if audio_file:
+
+                    try:
+
+                        self.tts.cleanup(
+                            audio_file
+                        )
+
+                    except Exception:
+
+                        pass
+
+                continue
 
             if audio_file:
+
+                self.speaking.set()
+
+                self._start_interrupt_listener()
+
+                duration = (
+                    self._wav_duration(
+                        audio_file
+                    )
+                )
 
                 try:
 
@@ -474,15 +1057,50 @@ class VoiceAssistant:
                         f"chunk #{current_id}"
                     )
 
-                    self.tts.play(
-                        audio_file
+                    # NON-BLOCKING playback.
+                    #
+                    # This is the critical difference from:
+                    #
+                    # winsound.PlaySound(filename, SND_FILENAME)
+                    #
+                    winsound.PlaySound(
+                        audio_file,
+                        winsound.SND_FILENAME
+                        | winsound.SND_ASYNC,
                     )
 
-                except Exception as e:
+                    # Wait for the WAV to finish, but remain
+                    # interruptible the entire time.
+
+                    deadline = (
+                        time.monotonic()
+                        + duration
+                        + 0.05
+                    )
+
+                    while (
+                        time.monotonic()
+                        < deadline
+                    ):
+
+                        if (
+                            self.interrupt_event.is_set()
+                        ):
+
+                            self._stop_audio_now()
+
+                            break
+
+                        time.sleep(
+                            0.01
+                        )
+
+                except Exception as error:
 
                     print(
-                        f"[TTS PLAYBACK ERROR] "
-                        f"#{current_id}: {e}"
+                        "[TTS PLAYBACK ERROR] "
+                        f"#{current_id}: "
+                        f"{error}"
                     )
 
                 finally:
@@ -494,13 +1112,14 @@ class VoiceAssistant:
                         )
 
                     except Exception:
+
                         pass
 
             else:
 
                 print(
                     f"[TTS] Chunk #{current_id} "
-                    f"contained no audio."
+                    "contained no audio."
                 )
 
             with self.playback_condition:
@@ -525,16 +1144,14 @@ class VoiceAssistant:
     ):
 
         if not text:
+
             return None
 
         text = str(text).strip()
 
         if not text:
-            return None
 
-        # ==================================================
-        # FORMAT
-        # ==================================================
+            return None
 
         try:
 
@@ -544,22 +1161,22 @@ class VoiceAssistant:
                 )
             )
 
-        except Exception as e:
+        except Exception as error:
 
             print(
-                f"[TTS FORMAT ERROR] {e}"
+                f"[TTS FORMAT ERROR] "
+                f"{error}"
             )
 
             formatted = text
 
         if not formatted:
+
             return None
 
-        # ==================================================
-        # ID
-        # ==================================================
-
-        speech_id = self.next_speech_id
+        speech_id = (
+            self.next_speech_id
+        )
 
         self.next_speech_id += 1
 
@@ -579,137 +1196,242 @@ class VoiceAssistant:
         return speech_id
 
     # ======================================================
-    # STREAMING TTS BUFFER
+    # WORD HELPERS
+    # ======================================================
+
+    @staticmethod
+    def _word_matches(
+        text,
+    ):
+
+        return list(
+            re.finditer(
+                r"\S+",
+                text,
+            )
+        )
+
+    # ======================================================
+    # FIRST CHUNK
+    # ======================================================
+
+    def _extract_first_tts_chunk(
+        self,
+        text,
+    ):
+
+        matches = (
+            self._word_matches(
+                text
+            )
+        )
+
+        if (
+            len(matches)
+            < self.FIRST_TTS_WORDS
+        ):
+
+            return None, text
+
+        end = (
+            matches[
+                self.FIRST_TTS_WORDS - 1
+            ].end()
+        )
+
+        return (
+            text[:end].strip(),
+            text[end:],
+        )
+
+    # ======================================================
+    # SENTENCE
+    # ======================================================
+
+    def _extract_sentence(
+        self,
+        text,
+    ):
+
+        boundaries = (
+            ". ",
+            "? ",
+            "! ",
+            ".\n",
+            "?\n",
+            "!\n",
+        )
+
+        sentence_end = -1
+
+        for marker in boundaries:
+
+            position = (
+                text.find(
+                    marker
+                )
+            )
+
+            if position == -1:
+
+                continue
+
+            end_position = (
+                position
+                + len(marker)
+            )
+
+            if (
+                sentence_end == -1
+                or end_position
+                < sentence_end
+            ):
+
+                sentence_end = (
+                    end_position
+                )
+
+        if sentence_end == -1:
+
+            return None, text
+
+        return (
+            text[
+                :sentence_end
+            ].strip(),
+
+            text[
+                sentence_end:
+            ],
+        )
+
+    # ======================================================
+    # WORD CHUNK
+    # ======================================================
+
+    def _extract_word_chunk(
+        self,
+        text,
+    ):
+
+        matches = (
+            self._word_matches(
+                text
+            )
+        )
+
+        if (
+            len(matches)
+            < self.FOLLOWUP_MIN_WORDS
+        ):
+
+            return None, text
+
+        if (
+            len(matches)
+            <= self.FOLLOWUP_TARGET_WORDS - 1
+        ):
+
+            return None, text
+
+        end = (
+            matches[
+                self.FOLLOWUP_TARGET_WORDS - 1
+            ].end()
+        )
+
+        return (
+            text[:end].strip(),
+            text[end:],
+        )
+
+    # ======================================================
+    # STREAMING TTS
     # ======================================================
 
     def _queue_response_speech(
         self,
         speech_buffer,
     ):
-        """
-        Release text to TTS while the LLM is still
-        generating.
-
-        Priority:
-
-        1. Complete sentence
-        2. Small natural chunk
-        3. Never cut a word
-
-        The old implementation waited for 160 characters.
-
-        That created the large initial delay.
-
-        This implementation starts much earlier.
-        """
 
         remaining = speech_buffer
 
         while True:
 
+            if (
+                self.interrupt_event.is_set()
+            ):
+
+                return ""
+
             if not remaining.strip():
 
                 return ""
 
-            # ==================================================
-            # 1. LOOK FOR SENTENCE
-            # ==================================================
+            # --------------------------------------------------
+            # FIRST CHUNK
+            # --------------------------------------------------
 
-            sentence_end = -1
+            if not self.stream_tts_started:
 
-            boundaries = (
-                ". ",
-                "? ",
-                "! ",
-                ".\n",
-                "?\n",
-                "!\n",
-            )
-
-            for marker in boundaries:
-
-                position = remaining.find(
-                    marker
-                )
-
-                if position == -1:
-                    continue
-
-                end_position = (
-                    position + len(marker)
+                matches = (
+                    self._word_matches(
+                        remaining
+                    )
                 )
 
                 if (
-                    sentence_end == -1
-                    or end_position < sentence_end
+                    len(matches)
+                    < self.MIN_FIRST_TTS_WORDS
                 ):
 
-                    sentence_end = end_position
+                    return remaining
 
-            # ==================================================
-            # COMPLETE SENTENCE
-            # ==================================================
+                if (
+                    len(matches)
+                    >= self.FIRST_TTS_WORDS
+                ):
 
-            if sentence_end != -1:
-
-                speech_piece = (
-                    remaining[:sentence_end]
-                    .strip()
-                )
-
-                remaining = (
-                    remaining[sentence_end:]
-                )
-
-                if speech_piece:
-
-                    self._queue_speech(
-                        speech_piece
+                    speech_piece, new_remaining = (
+                        self._extract_first_tts_chunk(
+                            remaining
+                        )
                     )
 
-                continue
+                    if speech_piece:
 
-            # ==================================================
-            # 2. NOT ENOUGH TEXT YET
-            # ==================================================
+                        print()
+                        print(
+                            "[TTS] ⚡ Fast first chunk:"
+                        )
+                        print(
+                            speech_piece
+                        )
 
-            clean_text = remaining.strip()
+                        self._queue_speech(
+                            speech_piece
+                        )
 
-            if len(clean_text) < self.MIN_STREAM_CHARS:
+                        self.stream_tts_started = (
+                            True
+                        )
 
-                return remaining
+                        remaining = (
+                            new_remaining
+                        )
 
-            # ==================================================
-            # 3. EARLY STREAMING CHUNK
-            # ==================================================
-
-            target = self.TARGET_STREAM_CHARS
-
-            if len(clean_text) < target:
-
-                return remaining
-
-            # ==================================================
-            # FIND WORD BOUNDARY
-            # ==================================================
-
-            split_at = remaining.rfind(
-                " ",
-                0,
-                target,
-            )
-
-            if split_at == -1:
+                        continue
 
                 return remaining
 
-            speech_piece = (
-                remaining[:split_at]
-                .strip()
-            )
+            # --------------------------------------------------
+            # SENTENCE
+            # --------------------------------------------------
 
-            remaining = (
-                remaining[split_at:]
+            speech_piece, new_remaining = (
+                self._extract_sentence(
+                    remaining
+                )
             )
 
             if speech_piece:
@@ -718,10 +1440,38 @@ class VoiceAssistant:
                     speech_piece
                 )
 
-            # Continue processing the remainder.
+                remaining = (
+                    new_remaining
+                )
+
+                continue
+
+            # --------------------------------------------------
+            # NATURAL WORD CHUNK
+            # --------------------------------------------------
+
+            speech_piece, new_remaining = (
+                self._extract_word_chunk(
+                    remaining
+                )
+            )
+
+            if speech_piece:
+
+                self._queue_speech(
+                    speech_piece
+                )
+
+                remaining = (
+                    new_remaining
+                )
+
+                continue
+
+            return remaining
 
     # ======================================================
-    # FINISH TTS SESSION
+    # FINISH TTS
     # ======================================================
 
     def _finish_tts_session(
@@ -736,9 +1486,17 @@ class VoiceAssistant:
 
             return
 
+        if (
+            self.interrupt_event.is_set()
+        ):
+
+            self._handle_interruption()
+
+            return
+
         print()
         print(
-            f"[TTS] Waiting for final audio "
+            "[TTS] Waiting for final audio "
             f"#{target_id}..."
         )
 
@@ -748,21 +1506,36 @@ class VoiceAssistant:
                 self.playback_finished_id
                 < target_id
                 and not self.tts_shutdown.is_set()
+                and not self.interrupt_event.is_set()
             ):
 
                 self.playback_condition.wait(
-                    timeout=0.1
+                    timeout=0.05
                 )
 
-        print(
-            "[TTS] Complete response audio finished."
-        )
+        if (
+            self.interrupt_event.is_set()
+        ):
+
+            self._handle_interruption()
+
+        else:
+
+            self._stop_interrupt_listener()
+
+            self.speaking.clear()
+
+            print(
+                "[TTS] Complete response audio finished."
+            )
 
     # ======================================================
     # LISTEN
     # ======================================================
 
-    def listen(self):
+    def listen(
+        self,
+    ):
 
         print()
         print("=" * 60)
@@ -771,56 +1544,63 @@ class VoiceAssistant:
 
         try:
 
-            speech = self.capture.listen()
+            speech = (
+                self.capture.listen()
+            )
 
-        except Exception as e:
+        except Exception as error:
 
             print(
-                f"[VOICE ERROR] "
-                f"Speech capture failed: {e}"
+                "[VOICE ERROR] "
+                "Speech capture failed: "
+                f"{error}"
             )
 
             raise
 
         if speech is None:
+
             return None
 
         if len(speech) == 0:
+
             return None
 
         print(
-            f"[VOICE] Captured "
+            "[VOICE] Captured "
             f"{len(speech)} samples "
             f"({len(speech) / 16000:.2f} seconds)"
         )
 
-        # ==================================================
-        # STT
-        # ==================================================
-
         print()
-        print("[STT] Transcribing...")
+        print(
+            "[STT] Transcribing..."
+        )
 
         try:
 
-            text = self.stt.transcribe(
-                speech
+            text = (
+                self.stt.transcribe(
+                    speech
+                )
             )
 
-        except Exception as e:
+        except Exception as error:
 
             print(
-                f"[STT ERROR] {e}"
+                f"[STT ERROR] {error}"
             )
 
             raise
 
         if text is None:
+
             return None
 
         text = str(text).strip()
 
         if not text:
+
             return None
 
         print()
@@ -841,14 +1621,23 @@ class VoiceAssistant:
     ):
 
         if not message:
+
             return None
 
-        message = str(message).strip()
+        message = (
+            str(message)
+            .strip()
+        )
 
         if not message:
+
             return None
 
         self.processing = True
+
+        self.interrupt_event.clear()
+
+        self.response_cancelled.clear()
 
         try:
 
@@ -886,7 +1675,9 @@ class VoiceAssistant:
             "shutdown jarvis",
         ):
 
-            response = "Goodbye, sir."
+            response = (
+                "Goodbye, sir."
+            )
 
             self._emit_response_chunk(
                 response
@@ -906,8 +1697,10 @@ class VoiceAssistant:
         # INTENT
         # ==================================================
 
-        intent = self.intent_parser.parse(
-            message
+        intent = (
+            self.intent_parser.parse(
+                message
+            )
         )
 
         print(
@@ -926,10 +1719,11 @@ class VoiceAssistant:
                 )
             )
 
-        except Exception as e:
+        except Exception as error:
 
             print(
-                f"[COMMAND ERROR] {e}"
+                f"[COMMAND ERROR] "
+                f"{error}"
             )
 
             handled = False
@@ -944,9 +1738,11 @@ class VoiceAssistant:
 
             if command_response:
 
-                response = str(
-                    command_response
-                ).strip()
+                response = (
+                    str(
+                        command_response
+                    ).strip()
+                )
 
                 self._emit_response_chunk(
                     response
@@ -963,7 +1759,7 @@ class VoiceAssistant:
             return None
 
         # ==================================================
-        # NORMAL AI STREAM
+        # AI STREAM
         # ==================================================
 
         print()
@@ -975,18 +1771,36 @@ class VoiceAssistant:
 
         speech_buffer = ""
 
+        self.stream_tts_started = False
+
         try:
 
-            for chunk in self.provider_manager.stream(
-                message
+            for chunk in (
+                self.provider_manager.stream(
+                    message
+                )
             ):
 
+                # User interrupted.
+                if (
+                    self.response_cancelled.is_set()
+                ):
+
+                    print()
+                    print(
+                        "[BRAIN] "
+                        "Generation ignored after interruption."
+                    )
+
+                    break
+
                 if chunk is None:
+
                     continue
 
-                # ==================================================
+                # --------------------------------------------------
                 # EXTRACT TEXT
-                # ==================================================
+                # --------------------------------------------------
 
                 if isinstance(
                     chunk,
@@ -1004,13 +1818,14 @@ class VoiceAssistant:
                     )
 
                 if not text:
+
                     continue
 
                 text = str(text)
 
-                # ==================================================
-                # GUI STREAM
-                # ==================================================
+                # --------------------------------------------------
+                # GUI
+                # --------------------------------------------------
 
                 complete_response += text
 
@@ -1018,9 +1833,9 @@ class VoiceAssistant:
                     text
                 )
 
-                # ==================================================
+                # --------------------------------------------------
                 # CONSOLE
-                # ==================================================
+                # --------------------------------------------------
 
                 print(
                     text,
@@ -1028,9 +1843,9 @@ class VoiceAssistant:
                     flush=True,
                 )
 
-                # ==================================================
-                # TTS STREAM
-                # ==================================================
+                # --------------------------------------------------
+                # TTS
+                # --------------------------------------------------
 
                 speech_buffer += text
 
@@ -1042,7 +1857,7 @@ class VoiceAssistant:
 
             print()
 
-        except Exception as e:
+        except Exception as error:
 
             print()
             print(
@@ -1050,8 +1865,16 @@ class VoiceAssistant:
             )
 
             print(
-                str(e)
+                str(error)
             )
+
+            if (
+                self.interrupt_event.is_set()
+            ):
+
+                self._handle_interruption()
+
+                return None
 
             error_response = (
                 "I'm sorry, sir. "
@@ -1072,10 +1895,24 @@ class VoiceAssistant:
             return error_response
 
         # ==================================================
-        # FINAL REMAINING TEXT
+        # INTERRUPTION
         # ==================================================
 
-        remaining = speech_buffer.strip()
+        if (
+            self.interrupt_event.is_set()
+        ):
+
+            self._handle_interruption()
+
+            return None
+
+        # ==================================================
+        # FINAL TTS TEXT
+        # ==================================================
+
+        remaining = (
+            speech_buffer.strip()
+        )
 
         if remaining:
 
@@ -1088,7 +1925,8 @@ class VoiceAssistant:
         # ==================================================
 
         response = (
-            complete_response.strip()
+            complete_response
+            .strip()
         )
 
         if not response:
@@ -1101,12 +1939,16 @@ class VoiceAssistant:
 
         print()
         print("=" * 60)
-        print("[JARVIS] Complete response:")
-        print(response)
+        print(
+            "[JARVIS] Complete response:"
+        )
+        print(
+            response
+        )
         print("=" * 60)
 
         # ==================================================
-        # WAIT FOR TTS
+        # WAIT FOR AUDIO
         # ==================================================
 
         self._finish_tts_session()
@@ -1130,13 +1972,17 @@ class VoiceAssistant:
     # RUN
     # ======================================================
 
-    def run(self):
+    def run(
+        self,
+    ):
 
         self.running = True
 
         print()
         print("=" * 60)
-        print("              JARVIS VOICE ONLINE")
+        print(
+            "              JARVIS VOICE ONLINE"
+        )
         print("=" * 60)
         print()
 
@@ -1144,9 +1990,12 @@ class VoiceAssistant:
 
             while self.running:
 
-                message = self.listen()
+                message = (
+                    self.listen()
+                )
 
                 if not message:
+
                     continue
 
                 self.process(
@@ -1168,7 +2017,9 @@ class VoiceAssistant:
     # STOP
     # ======================================================
 
-    def stop(self):
+    def stop(
+        self,
+    ):
 
         self.running = False
 
@@ -1177,71 +2028,25 @@ class VoiceAssistant:
             "[VOICE] Stopping microphone..."
         )
 
-        # ==================================================
-        # RESET CAPTURE
-        # ==================================================
+        self.interrupt_event.set()
+
+        self.response_cancelled.set()
+
+        self._stop_interrupt_listener()
+
+        self._stop_audio_now()
+
+        self._clear_tts_queues()
 
         try:
 
             self.capture.reset()
 
         except Exception:
+
             pass
 
-        # ==================================================
-        # CLEAR SYNTHESIS QUEUE
-        # ==================================================
-
-        try:
-
-            while True:
-
-                item = (
-                    self.synthesis_queue.get_nowait()
-                )
-
-                self.synthesis_queue.task_done()
-
-        except queue.Empty:
-            pass
-
-        # ==================================================
-        # CLEAR PENDING AUDIO
-        # ==================================================
-
-        with self.playback_condition:
-
-            files = list(
-                self.pending_audio.values()
-            )
-
-            self.pending_audio.clear()
-
-            self.playback_condition.notify_all()
-
-        for audio_file in files:
-
-            if audio_file:
-
-                try:
-
-                    self.tts.cleanup(
-                        audio_file
-                    )
-
-                except Exception:
-                    pass
-
-        # ==================================================
-        # STOP TTS
-        # ==================================================
-
-        try:
-
-            self.tts.stop()
-
-        except Exception:
-            pass
+        self.speaking.clear()
 
         print(
             "[VOICE] Microphone stopped."
@@ -1251,7 +2056,9 @@ class VoiceAssistant:
     # SHUTDOWN
     # ======================================================
 
-    def shutdown(self):
+    def shutdown(
+        self,
+    ):
 
         if self.shutdown_requested:
 
@@ -1266,34 +2073,27 @@ class VoiceAssistant:
             "[VOICE] Fully shutting down..."
         )
 
-        # ==================================================
-        # RESET CAPTURE
-        # ==================================================
+        self.interrupt_event.set()
+
+        self.response_cancelled.set()
+
+        self._stop_interrupt_listener()
+
+        self._stop_audio_now()
 
         try:
 
             self.capture.reset()
 
         except Exception:
+
             pass
 
-        # ==================================================
-        # SHUTDOWN TTS
-        # ==================================================
-
         self.tts_shutdown.set()
-
-        # ==================================================
-        # WAKE PLAYBACK
-        # ==================================================
 
         with self.playback_condition:
 
             self.playback_condition.notify_all()
-
-        # ==================================================
-        # WAKE SYNTHESIS WORKERS
-        # ==================================================
 
         for _ in self.synthesis_workers:
 
@@ -1304,11 +2104,8 @@ class VoiceAssistant:
                 )
 
             except Exception:
-                pass
 
-        # ==================================================
-        # JOIN SYNTHESIS WORKERS
-        # ==================================================
+                pass
 
         for worker in self.synthesis_workers:
 
@@ -1318,50 +2115,22 @@ class VoiceAssistant:
                     timeout=1.0
                 )
 
-        # ==================================================
-        # JOIN PLAYBACK
-        # ==================================================
-
-        if self.playback_thread.is_alive():
+        if (
+            self.playback_thread.is_alive()
+        ):
 
             self.playback_thread.join(
                 timeout=1.0
             )
 
-        # ==================================================
-        # CLEANUP AUDIO
-        # ==================================================
-
-        with self.playback_condition:
-
-            files = list(
-                self.pending_audio.values()
-            )
-
-            self.pending_audio.clear()
-
-        for audio_file in files:
-
-            if audio_file:
-
-                try:
-
-                    self.tts.cleanup(
-                        audio_file
-                    )
-
-                except Exception:
-                    pass
-
-        # ==================================================
-        # STOP TTS
-        # ==================================================
+        self._clear_tts_queues()
 
         try:
 
             self.tts.stop()
 
         except Exception:
+
             pass
 
         print(
