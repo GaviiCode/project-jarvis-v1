@@ -1,8 +1,8 @@
 import os
 import tempfile
 import wave
-import winsound
 
+import winsound
 from piper import PiperVoice
 
 
@@ -15,7 +15,12 @@ class OfflineTTS:
         volume=1.0,
     ):
 
+        # ====================================================
+        # MODEL PATH
+        # ====================================================
+
         if model_path is None:
+
             model_path = os.path.join(
                 "models",
                 "tts",
@@ -23,42 +28,81 @@ class OfflineTTS:
             )
 
         self.model_path = model_path
+
         self.length_scale = length_scale
+
         self.volume = volume
 
-        if not os.path.exists(self.model_path):
+        # ====================================================
+        # VERIFY MODEL
+        # ====================================================
+
+        if not os.path.exists(
+            self.model_path
+        ):
+
             raise FileNotFoundError(
-                f"Piper voice model not found:\n"
+                "Piper voice model not found:\n"
                 f"{self.model_path}"
             )
 
-        print("[TTS] Loading Piper model...")
+        # ====================================================
+        # LOAD PIPER ONCE
+        #
+        # IMPORTANT:
+        # Piper must stay loaded in memory.
+        #
+        # DO NOT launch:
+        # python -m piper
+        #
+        # for every sentence.
+        # ====================================================
 
-        # Load Piper ONCE and keep it in memory.
+        print()
+        print(
+            "[TTS] Loading Piper model..."
+        )
+
         self.voice = PiperVoice.load(
             self.model_path
         )
 
-        print("[TTS] Offline Piper initialized.")
-        print(f"[TTS] Model: {self.model_path}")
         print(
-            f"[TTS] Speed scale: "
+            "[TTS] Offline Piper initialized."
+        )
+
+        print(
+            f"[TTS] Model: "
+            f"{self.model_path}"
+        )
+
+        print(
+            "[TTS] Speed scale: "
             f"{self.length_scale}"
         )
 
-    # ======================================================
+        print(
+            "[TTS] Volume: "
+            f"{self.volume}"
+        )
+
+    # ========================================================
     # SYNTHESIZE
-    # ======================================================
+    # ========================================================
 
     def synthesize(self, text):
 
-        if not text:
+        if text is None:
             return None
 
         text = str(text).strip()
 
         if not text:
             return None
+
+        # ====================================================
+        # TEMPORARY AUDIO DIRECTORY
+        # ====================================================
 
         temp_dir = tempfile.mkdtemp(
             prefix="jarvis_tts_"
@@ -75,18 +119,24 @@ class OfflineTTS:
 
         try:
 
-            # Piper writes audio chunks through the
-            # current installed Python API.
+            first_chunk = True
+
+            # =================================================
+            # USE THE ALREADY LOADED PIPER MODEL
+            # =================================================
+
             with wave.open(
                 output_file,
                 "wb",
             ) as wav_file:
 
-                first_chunk = True
-
-                for audio_chunk in self.voice.synthesize(
-                    text
+                for audio_chunk in (
+                    self.voice.synthesize(text)
                 ):
+
+                    # -----------------------------------------
+                    # WAV FORMAT
+                    # -----------------------------------------
 
                     if first_chunk:
 
@@ -104,55 +154,64 @@ class OfflineTTS:
 
                         first_chunk = False
 
+                    # -----------------------------------------
+                    # AUDIO DATA
+                    # -----------------------------------------
+
                     wav_file.writeframes(
                         audio_chunk.audio_int16_bytes
                     )
 
-            if first_chunk:
-                raise RuntimeError(
-                    "Piper produced no audio."
-                )
+            # =================================================
+            # VERIFY OUTPUT
+            # =================================================
 
-            if not os.path.exists(
-                output_file
+            if (
+                first_chunk
+                or not os.path.exists(output_file)
+                or os.path.getsize(output_file) <= 0
             ):
+
                 raise RuntimeError(
-                    "Piper completed successfully "
-                    "but no WAV file was created."
+                    "Piper generated no audio."
                 )
 
             return output_file
 
         except Exception:
 
-            # Only clean up the file if it was
-            # actually created.
             self.cleanup(
                 output_file
             )
 
             raise
 
-    # ======================================================
+    # ========================================================
     # PLAY
-    # ======================================================
+    # ========================================================
 
     def play(self, filename):
 
         if not filename:
             return
 
-        if not os.path.exists(filename):
+        if not os.path.exists(
+            filename
+        ):
             return
+
+        print(
+            f"[TTS] Playing: {filename}"
+        )
 
         winsound.PlaySound(
             filename,
             winsound.SND_FILENAME,
         )
 
-    # ======================================================
+    # ========================================================
     # CLEANUP
-    # ======================================================
+    # ========================================================
 
     def cleanup(self, filename):
 
@@ -165,25 +224,42 @@ class OfflineTTS:
                 filename
             )
 
-            if os.path.exists(filename):
-                os.remove(filename)
+            # -----------------------------------------------
+            # Delete WAV
+            # -----------------------------------------------
+
+            if os.path.exists(
+                filename
+            ):
+
+                os.remove(
+                    filename
+                )
+
+            # -----------------------------------------------
+            # Delete temporary directory
+            # -----------------------------------------------
 
             if (
                 directory
                 and os.path.isdir(directory)
                 and not os.listdir(directory)
             ):
-                os.rmdir(directory)
 
-        except Exception as e:
+                os.rmdir(
+                    directory
+                )
+
+        except Exception as error:
 
             print(
-                f"[TTS] Cleanup warning: {e}"
+                "[TTS] Cleanup warning: "
+                f"{error}"
             )
 
-    # ======================================================
-    # LEGACY SPEAK
-    # ======================================================
+    # ========================================================
+    # SPEAK
+    # ========================================================
 
     def speak(self, text):
 
@@ -196,7 +272,10 @@ class OfflineTTS:
             )
 
             if filename:
-                self.play(filename)
+
+                self.play(
+                    filename
+                )
 
         finally:
 
@@ -204,17 +283,24 @@ class OfflineTTS:
                 filename
             )
 
-    # ======================================================
+    # ========================================================
     # STOP
-    # ======================================================
+    # ========================================================
 
     def stop(self):
 
+        # ----------------------------------------------------
+        # Intentionally empty.
+        #
+        # The VoiceAssistant controls response/TTS lifecycle.
+        # We do not terminate Piper here.
+        # ----------------------------------------------------
+
         pass
 
-    # ======================================================
-    # INFO
-    # ======================================================
+    # ========================================================
+    # PROVIDER INFO
+    # ========================================================
 
     def get_name(self):
 

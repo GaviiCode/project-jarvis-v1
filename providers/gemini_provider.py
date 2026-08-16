@@ -33,14 +33,20 @@ class GeminiProvider(BaseProvider):
 
         self.model = model
 
-    # ==================================================
-    # Chat
-    # ==================================================
+    # ============================================================
+    # CHAT
+    # ============================================================
 
     def chat(
         self,
         message: str
     ) -> str:
+        """
+        Normal Gemini request.
+
+        ProviderManager has already applied the JARVIS
+        personality layer before this method is called.
+        """
 
         try:
 
@@ -73,9 +79,9 @@ class GeminiProvider(BaseProvider):
 
             raise
 
-    # ==================================================
-    # Universal Streaming
-    # ==================================================
+    # ============================================================
+    # UNIVERSAL STREAMING
+    # ============================================================
 
     def stream(
         self,
@@ -84,13 +90,12 @@ class GeminiProvider(BaseProvider):
         """
         Gemini native streaming -> JARVIS StreamChunk.
 
-        Gemini does not necessarily send tiny word-sized
-        chunks. A single Gemini chunk can contain several
-        words or even a sentence.
+        ProviderManager has already applied the JARVIS
+        personality layer.
 
-        To keep the JARVIS GUI visually streaming smoothly,
-        each Gemini chunk is divided into smaller pieces
-        before being yielded.
+        Gemini may return larger chunks, so those chunks are
+        divided into smaller pieces while preserving
+        whitespace.
         """
 
         try:
@@ -116,26 +121,12 @@ class GeminiProvider(BaseProvider):
                 )
 
                 if not text:
+
                     continue
 
-                # --------------------------------------------------
-                # Split Gemini's larger chunks into smaller pieces.
-                #
-                # We preserve whitespace so words don't get joined.
-                #
-                # Example:
-                #
-                # "Hello, how are you today?"
-                #
-                # becomes approximately:
-                #
-                # "Hello,"
-                # " "
-                # "how"
-                # " "
-                # "are"
-                # ...
-                # --------------------------------------------------
+                # ------------------------------------------------
+                # Preserve whitespace while splitting chunks.
+                # ------------------------------------------------
 
                 pieces = re.findall(
                     r"\S+\s*",
@@ -145,6 +136,7 @@ class GeminiProvider(BaseProvider):
                 for piece in pieces:
 
                     if not piece:
+
                         continue
 
                     yield StreamChunk(
@@ -154,9 +146,9 @@ class GeminiProvider(BaseProvider):
                         model=self.get_model()
                     )
 
-            # --------------------------------------------------
-            # Explicit final universal chunk
-            # --------------------------------------------------
+            # ------------------------------------------------
+            # Explicit final universal chunk.
+            # ------------------------------------------------
 
             yield StreamChunk(
                 text="",
@@ -174,9 +166,9 @@ class GeminiProvider(BaseProvider):
 
             raise
 
-    # ==================================================
-    # Provider Information
-    # ==================================================
+    # ============================================================
+    # PROVIDER INFORMATION
+    # ============================================================
 
     def get_name(
         self
@@ -184,9 +176,9 @@ class GeminiProvider(BaseProvider):
 
         return "Gemini"
 
-    # ==================================================
-    # Current Model
-    # ==================================================
+    # ============================================================
+    # CURRENT MODEL
+    # ============================================================
 
     def get_model(
         self
@@ -194,9 +186,9 @@ class GeminiProvider(BaseProvider):
 
         return self.model
 
-    # ==================================================
-    # Change Model
-    # ==================================================
+    # ============================================================
+    # CHANGE MODEL
+    # ============================================================
 
     def set_model(
         self,
@@ -216,9 +208,9 @@ class GeminiProvider(BaseProvider):
             f"{self.model}"
         )
 
-    # ==================================================
-    # Available Models
-    # ==================================================
+    # ============================================================
+    # AVAILABLE MODELS
+    # ============================================================
 
     def list_models(
         self
@@ -244,10 +236,11 @@ class GeminiProvider(BaseProvider):
                 )
 
                 if not name:
+
                     continue
 
-                # Gemini API may return names such as:
-                #
+                # Gemini may return:
+
                 # models/gemini-2.5-flash
 
                 if name.startswith(
@@ -264,7 +257,9 @@ class GeminiProvider(BaseProvider):
                     name
                 )
 
-            # Remove duplicates
+            # ------------------------------------------------
+            # Remove duplicates.
+            # ------------------------------------------------
 
             result = list(
                 dict.fromkeys(result)
@@ -285,16 +280,16 @@ class GeminiProvider(BaseProvider):
                 f"{e}"
             )
 
-            # Keep currently configured model
-            # available if discovery fails.
+            # Keep currently configured model available
+            # if model discovery fails.
 
             return [
                 self.model
             ]
 
-    # ==================================================
-    # Model Validation
-    # ==================================================
+    # ============================================================
+    # MODEL VALIDATION
+    # ============================================================
 
     def model_exists(
         self,
