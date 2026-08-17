@@ -70,11 +70,11 @@ class VoiceAssistant:
     # FAST TTS
     # ======================================================
 
-    FIRST_TTS_WORDS = 4
-    MIN_FIRST_TTS_WORDS = 3
+    FIRST_TTS_WORDS = 7
+    MIN_FIRST_TTS_WORDS = 5
 
-    FOLLOWUP_MIN_WORDS = 8
-    FOLLOWUP_TARGET_WORDS = 12
+    FOLLOWUP_MIN_WORDS = 6
+    FOLLOWUP_TARGET_WORDS = 8
 
     # ======================================================
     # INTERRUPTION

@@ -12,6 +12,7 @@ class CommandRouter:
         - Route memory commands
         - Route provider commands
         - Route model commands
+        - Route MCP/tool commands
         - Handle AI-powered memory summaries
 
     Normal chat is NOT handled here.
@@ -21,16 +22,29 @@ class CommandRouter:
         provider_manager.chat(...)
         provider_manager.stream(...)
 
-    with memory context when appropriate.
+    for normal AI generation.
     """
 
     # ============================================================
     # INITIALIZATION
     # ============================================================
 
-    def __init__(self, provider_manager):
+    def __init__(
+        self,
+        provider_manager,
+        mcp_registry=None,
+    ):
 
         self.provider_manager = provider_manager
+
+        # --------------------------------------------------------
+        # MCP
+        #
+        # Optional so the existing JARVIS system keeps working
+        # even if MCP has not been initialized yet.
+        # --------------------------------------------------------
+
+        self.mcp_registry = mcp_registry
 
         # --------------------------------------------------------
         # Memory
@@ -90,6 +104,17 @@ class CommandRouter:
         # ========================================================
 
         result = self.process_model(
+            intent
+        )
+
+        if result is not None:
+            return result
+
+        # ========================================================
+        # MCP
+        # ========================================================
+
+        result = self.process_mcp(
             intent
         )
 
@@ -181,19 +206,6 @@ class CommandRouter:
     ):
         """
         Build memory context for normal AI conversations.
-
-        This allows the main engine to do:
-
-            message
-                ↓
-            memory context
-                ↓
-            ProviderManager
-                ↓
-            Gemini / Ollama
-
-        without making CommandRouter responsible for
-        normal chat generation.
         """
 
         if not message:
@@ -342,3 +354,157 @@ class CommandRouter:
             )
 
         return None
+
+    # ============================================================
+    # MCP PROCESSING
+    # ============================================================
+
+    def process_mcp(self, intent):
+        """
+        Route MCP-related intents.
+
+        MCP tool execution is asynchronous, while the existing
+        CommandRouter is synchronous.
+
+        Therefore this method does NOT directly execute MCP tools.
+
+        Instead, it detects MCP intents and returns the MCP request
+        information to the caller.
+
+        Expected intent structure:
+
+            intent.intent == "mcp_tool"
+
+            intent.entities = {
+                "server": "spotify",
+                "tool": "getNowPlaying",
+                "arguments": {}
+            }
+
+        The caller can then execute the tool asynchronously through
+        MCPToolRegistry.
+        """
+
+        if intent.intent != "mcp_tool":
+            return None
+
+        # --------------------------------------------------------
+        # MCP registry availability
+        # --------------------------------------------------------
+
+        if self.mcp_registry is None:
+
+            return (
+                True,
+                "[MCP] MCP tool system is not initialized."
+            )
+
+        # --------------------------------------------------------
+        # Extract MCP information
+        # --------------------------------------------------------
+
+        server_name = (
+            intent.entities.get(
+                "server"
+            )
+        )
+
+        tool_name = (
+            intent.entities.get(
+                "tool"
+            )
+        )
+
+        arguments = (
+            intent.entities.get(
+                "arguments",
+                {}
+            )
+        )
+
+        # --------------------------------------------------------
+        # Validate server
+        # --------------------------------------------------------
+
+        if not server_name:
+
+            return (
+                True,
+                "[MCP] No MCP server was specified."
+            )
+
+        # --------------------------------------------------------
+        # Validate tool
+        # --------------------------------------------------------
+
+        if not tool_name:
+
+            return (
+                True,
+                "[MCP] No MCP tool was specified."
+            )
+
+        # --------------------------------------------------------
+        # Validate arguments
+        # --------------------------------------------------------
+
+        if arguments is None:
+            arguments = {}
+
+        if not isinstance(
+            arguments,
+            dict
+        ):
+
+            return (
+                True,
+                "[MCP] Tool arguments must be a dictionary."
+            )
+
+        # --------------------------------------------------------
+        # Verify that the tool exists.
+        #
+        # IMPORTANT:
+        #
+        # We only verify here.
+        #
+        # Actual execution happens asynchronously outside this
+        # synchronous router.
+        # --------------------------------------------------------
+
+        try:
+
+            registered_tool = (
+                self.mcp_registry.get_tool(
+                    server_name,
+                    tool_name
+                )
+            )
+
+        except KeyError as error:
+
+            return (
+                True,
+                f"[MCP] Tool not found: "
+                f"{server_name}.{tool_name}"
+            )
+
+        # --------------------------------------------------------
+        # Return an MCP execution request.
+        #
+        # The second value is intentionally a dictionary rather
+        # than a normal string.
+        #
+        # This allows the engine/API layer to recognize that an
+        # MCP tool needs to be executed.
+        # --------------------------------------------------------
+
+        return (
+            True,
+            {
+                "type": "mcp_tool_call",
+                "server": registered_tool.server_name,
+                "tool": registered_tool.name,
+                "arguments": arguments,
+            }
+        )

@@ -5,21 +5,42 @@ class IntentParser:
     """
     Determines what the user wants JARVIS to do.
 
-    Supported memory intents:
+    Supported intents:
 
-        remember
-        forget
-        recall
-        memory_summary
+        Memory:
+            remember
+            forget
+            recall
+            memory_summary
 
-    The parser intentionally handles common natural-language
-    variations while keeping command routing deterministic.
+        Provider:
+            switch_provider
+            current_provider
+            list_providers
+            auto_provider
+
+        Model:
+            current_model
+            list_models
+            switch_model
+
+        Spotify:
+            spotify_now_playing
+            spotify_play
+            spotify_pause
+            spotify_resume
+            spotify_next
+            spotify_previous
+            spotify_queue
+            spotify_volume
+
+        Default:
+            chat
     """
 
     def parse(self, message: str) -> Intent:
 
         message = message.strip()
-
         lower = message.lower()
 
         # ========================================================
@@ -27,7 +48,6 @@ class IntentParser:
         # ========================================================
 
         if not message:
-
             return Intent(
                 intent="chat",
                 entities={
@@ -35,6 +55,229 @@ class IntentParser:
                 },
                 confidence=1.0
             )
+
+        # ========================================================
+        # SPOTIFY
+        #
+        # IMPORTANT:
+        # Spotify commands are checked before normal chat.
+        # ========================================================
+
+        # --------------------------------------------------------
+        # NOW PLAYING
+        # --------------------------------------------------------
+
+        if lower in (
+            "what's playing",
+            "whats playing",
+            "what is playing",
+            "what song is playing",
+            "which song is playing",
+            "what am i listening to",
+            "what am i listening to?",
+            "what's playing right now",
+            "whats playing right now",
+            "what is playing right now",
+            "current song",
+            "current track",
+            "now playing",
+            "spotify now playing",
+        ):
+
+            return Intent(
+                intent="spotify_now_playing",
+                entities={},
+                confidence=1.0
+            )
+
+        # --------------------------------------------------------
+        # PAUSE
+        # --------------------------------------------------------
+
+        if lower in (
+            "pause",
+            "pause spotify",
+            "pause music",
+            "pause the music",
+            "stop the music",
+            "stop spotify",
+        ):
+
+            return Intent(
+                intent="spotify_pause",
+                entities={},
+                confidence=1.0
+            )
+
+        # --------------------------------------------------------
+        # RESUME / PLAY
+        # --------------------------------------------------------
+
+        if lower in (
+            "resume",
+            "resume spotify",
+            "resume music",
+            "resume the music",
+            "continue",
+            "continue playing",
+            "continue music",
+        ):
+
+            return Intent(
+                intent="spotify_resume",
+                entities={},
+                confidence=1.0
+            )
+
+        # --------------------------------------------------------
+        # NEXT TRACK
+        # --------------------------------------------------------
+
+        if lower in (
+            "next",
+            "next song",
+            "next track",
+            "skip",
+            "skip song",
+            "skip this song",
+            "skip this track",
+            "play next",
+            "play the next song",
+            "spotify next",
+        ):
+
+            return Intent(
+                intent="spotify_next",
+                entities={},
+                confidence=1.0
+            )
+
+        # --------------------------------------------------------
+        # PREVIOUS TRACK
+        # --------------------------------------------------------
+
+        if lower in (
+            "previous",
+            "previous song",
+            "previous track",
+            "last song",
+            "go back",
+            "play previous",
+            "play the previous song",
+            "spotify previous",
+        ):
+
+            return Intent(
+                intent="spotify_previous",
+                entities={},
+                confidence=1.0
+            )
+
+        # --------------------------------------------------------
+        # QUEUE
+        # --------------------------------------------------------
+
+        if lower in (
+            "spotify queue",
+            "show spotify queue",
+            "show me the queue",
+            "what's in the queue",
+            "whats in the queue",
+            "what is in the queue",
+            "what's next in the queue",
+            "whats next in the queue",
+            "show my queue",
+            "show the queue",
+        ):
+
+            return Intent(
+                intent="spotify_queue",
+                entities={},
+                confidence=1.0
+            )
+
+        # --------------------------------------------------------
+        # VOLUME
+        # --------------------------------------------------------
+
+        volume_prefixes = (
+            "set spotify volume to ",
+            "set spotify volume ",
+            "set music volume to ",
+            "set music volume ",
+            "set volume to ",
+            "set volume ",
+        )
+
+        if lower.startswith(volume_prefixes):
+
+            volume_text = None
+
+            for prefix in volume_prefixes:
+
+                if lower.startswith(prefix):
+
+                    volume_text = message[
+                        len(prefix):
+                    ].strip()
+
+                    break
+
+            if volume_text:
+
+                # Remove common percentage wording.
+                volume_text = (
+                    volume_text
+                    .lower()
+                    .replace("%", "")
+                    .replace("percent", "")
+                    .strip()
+                )
+
+                try:
+                    volume = int(volume_text)
+
+                    if 0 <= volume <= 100:
+
+                        return Intent(
+                            intent="spotify_volume",
+                            entities={
+                                "volume": volume
+                            },
+                            confidence=1.0
+                        )
+
+                except ValueError:
+                    pass
+
+        # ========================================================
+        # SPOTIFY PLAY / SEARCH
+        # ========================================================
+
+        play_prefixes = (
+            "play ",
+            "play spotify ",
+            "play song ",
+            "play track ",
+        )
+
+        for prefix in play_prefixes:
+
+            if lower.startswith(prefix):
+
+                query = message[
+                    len(prefix):
+                ].strip()
+
+                if query:
+
+                    return Intent(
+                        intent="spotify_play",
+                        entities={
+                            "query": query
+                        },
+                        confidence=1.0
+                    )
 
         # ========================================================
         # REMEMBER
@@ -52,9 +295,7 @@ class IntentParser:
             "store this "
         )
 
-        if lower.startswith(
-            remember_prefixes
-        ):
+        if lower.startswith(remember_prefixes):
 
             return Intent(
                 intent="remember",
@@ -63,10 +304,6 @@ class IntentParser:
                 },
                 confidence=1.0
             )
-
-        # --------------------------------------------------------
-        # Bare remember commands
-        # --------------------------------------------------------
 
         if lower in (
             "remember",
@@ -102,9 +339,7 @@ class IntentParser:
             "delete this "
         )
 
-        if lower.startswith(
-            forget_prefixes
-        ):
+        if lower.startswith(forget_prefixes):
 
             return Intent(
                 intent="forget",
@@ -113,10 +348,6 @@ class IntentParser:
                 },
                 confidence=1.0
             )
-
-        # --------------------------------------------------------
-        # Bare forget commands
-        # --------------------------------------------------------
 
         if lower in (
             "forget",
@@ -134,19 +365,6 @@ class IntentParser:
 
         # ========================================================
         # MEMORY SUMMARY
-        #
-        # IMPORTANT:
-        #
-        # This is checked BEFORE general recall.
-        #
-        # Examples:
-        #
-        #   Who am I?
-        #   What do you know about me?
-        #   What do you remember about me?
-        #
-        # These request an overall understanding of the user,
-        # not one specific memory.
         # ========================================================
 
         memory_summary_phrases = (
@@ -208,14 +426,6 @@ class IntentParser:
 
         # ========================================================
         # RECALL
-        #
-        # These ask for ONE specific piece of memory.
-        #
-        # Examples:
-        #
-        #   What is my name?
-        #   What's my favourite colour?
-        #   Do you remember my favourite team?
         # ========================================================
 
         recall_prefixes = (
@@ -226,9 +436,7 @@ class IntentParser:
             "do you remember my "
         )
 
-        if lower.startswith(
-            recall_prefixes
-        ):
+        if lower.startswith(recall_prefixes):
 
             return Intent(
                 intent="recall",
@@ -245,16 +453,12 @@ class IntentParser:
         if lower in (
             "current model",
             "current model?",
-
             "which model",
             "which model?",
-
             "what model",
             "what model?",
-
             "what model are you using",
             "which model are you using",
-
             "what ai model are you using"
         ):
 
@@ -290,17 +494,13 @@ class IntentParser:
             "switch to model "
         )):
 
-            if lower.startswith(
-                "use model "
-            ):
+            if lower.startswith("use model "):
 
                 model_name = message[
                     len("use model "):
                 ].strip()
 
-            elif lower.startswith(
-                "switch model to "
-            ):
+            elif lower.startswith("switch model to "):
 
                 model_name = message[
                     len("switch model to "):
@@ -378,8 +578,7 @@ class IntentParser:
 
             return Intent(
                 intent="list_providers",
-                entities={},
-                confidence=1.0
+                entities={}
             )
 
         # ========================================================
@@ -395,8 +594,7 @@ class IntentParser:
 
             return Intent(
                 intent="auto_provider",
-                entities={},
-                confidence=1.0
+                entities={}
             )
 
         # ========================================================
