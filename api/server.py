@@ -183,6 +183,48 @@ except Exception as error:
 
 
 # ============================================================
+# MEMORY CONTEXT HELPER
+#
+# The /chat endpoint below is a completely separate code path
+# from the voice pipeline - it talks to provider_manager
+# directly rather than going through VoiceAssistant.process().
+#
+# It was calling provider_manager.stream(message) with NO
+# memory context at all, so text chat never saw stored
+# memories even though the voice path (once fixed) does.
+#
+# VoiceAssistant already owns a CommandRouter with a working
+# get_memory_context() method, so this reuses that instead of
+# building a second, separate memory pipeline just for text
+# chat. If voice is unavailable, memory_context degrades to
+# None rather than failing the request.
+# ============================================================
+
+def get_text_chat_memory_context(message: str):
+
+    if not voice_available or voice_assistant is None:
+
+        return None
+
+    try:
+
+        return (
+            voice_assistant.command_router
+            .get_memory_context(
+                message
+            )
+        )
+
+    except Exception as error:
+
+        print(
+            f"[MEMORY] Context lookup failed: {error}"
+        )
+
+        return None
+
+
+# ============================================================
 # REQUEST MODELS
 # ============================================================
 
@@ -384,8 +426,34 @@ def chat(request: ChatRequest):
             )
             print("=" * 60)
 
+            # ----------------------------------------------------
+            # MEMORY CONTEXT
+            #
+            # Previously missing entirely on this endpoint - see
+            # get_text_chat_memory_context() above for why.
+            # ----------------------------------------------------
+
+            memory_context = (
+                get_text_chat_memory_context(
+                    message
+                )
+            )
+
+            if memory_context:
+
+                print(
+                    "[MEMORY] Memory context attached."
+                )
+
+            else:
+
+                print(
+                    "[MEMORY] No memory context available."
+                )
+
             for chunk in provider_manager.stream(
-                message
+                message,
+                memory_context=memory_context,
             ):
 
                 if chunk is None:
@@ -934,6 +1002,11 @@ def voice_process(
 
         # ----------------------------------------------------
         # Normal processing.
+        #
+        # VoiceAssistant.process() already handles memory
+        # context and system_prompt internally (see
+        # voice_assistant.py / provider_manager.py) - this
+        # endpoint just forwards to it, same as before.
         # ----------------------------------------------------
 
         with voice_lock:

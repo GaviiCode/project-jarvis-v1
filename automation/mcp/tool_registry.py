@@ -27,7 +27,29 @@ class RegisteredTool:
 
     @property
     def input_schema(self) -> dict[str, Any]:
-        return self.tool.inputSchema
+        """
+        Return the MCP tool input schema.
+
+        The current MCP Python SDK exposes this as
+        `inputSchema` in the protocol but as `input_schema`
+        on the Pydantic Tool model.
+        """
+
+        schema = getattr(
+            self.tool,
+            "input_schema",
+            None,
+        )
+
+        if schema is None:
+            # Compatibility with older MCP SDK versions.
+            schema = getattr(
+                self.tool,
+                "inputSchema",
+                {},
+            )
+
+        return schema or {}
 
 
 class MCPToolRegistry:
@@ -35,10 +57,18 @@ class MCPToolRegistry:
     Central registry for tools exposed by connected MCP servers.
     """
 
-    def __init__(self, manager: MCPManager):
+    def __init__(
+        self,
+        manager: MCPManager,
+    ):
+
         self.manager = manager
 
         self._tools: dict[str, RegisteredTool] = {}
+
+    # ============================================================
+    # DISCOVERY
+    # ============================================================
 
     async def discover_server(
         self,
@@ -48,11 +78,14 @@ class MCPToolRegistry:
         Discover and register all tools exposed by an MCP server.
         """
 
-        tools = await self.manager.list_tools(server_name)
+        tools = await self.manager.list_tools(
+            server_name
+        )
 
         registered_tools: list[RegisteredTool] = []
 
         for tool in tools:
+
             registered = RegisteredTool(
                 server_name=server_name,
                 tool=tool,
@@ -64,7 +97,10 @@ class MCPToolRegistry:
             )
 
             self._tools[key] = registered
-            registered_tools.append(registered)
+
+            registered_tools.append(
+                registered
+            )
 
         return registered_tools
 
@@ -77,6 +113,7 @@ class MCPToolRegistry:
         """
 
         if server_names is None:
+
             server_names = list(
                 self.manager._servers.keys()
             )
@@ -84,13 +121,20 @@ class MCPToolRegistry:
         discovered: list[RegisteredTool] = []
 
         for server_name in server_names:
+
             tools = await self.discover_server(
                 server_name
             )
 
-            discovered.extend(tools)
+            discovered.extend(
+                tools
+            )
 
         return discovered
+
+    # ============================================================
+    # LOOKUP
+    # ============================================================
 
     def get_tool(
         self,
@@ -106,15 +150,22 @@ class MCPToolRegistry:
             tool_name,
         )
 
-        tool = self._tools.get(key)
+        tool = self._tools.get(
+            key
+        )
 
         if tool is None:
+
             raise KeyError(
                 f"MCP tool not found: "
                 f"{server_name}.{tool_name}"
             )
 
         return tool
+
+    # ============================================================
+    # LIST
+    # ============================================================
 
     def list_tools(
         self,
@@ -127,9 +178,12 @@ class MCPToolRegistry:
         server are returned.
         """
 
-        tools = list(self._tools.values())
+        tools = list(
+            self._tools.values()
+        )
 
         if server_name is not None:
+
             tools = [
                 tool
                 for tool in tools
@@ -137,6 +191,10 @@ class MCPToolRegistry:
             ]
 
         return tools
+
+    # ============================================================
+    # CALL
+    # ============================================================
 
     async def call_tool(
         self,
@@ -148,11 +206,14 @@ class MCPToolRegistry:
         Call a registered MCP tool.
         """
 
-        # Verify that the tool exists in the registry.
         self.get_tool(
             server_name,
             tool_name,
         )
+
+        if arguments is None:
+
+            arguments = {}
 
         return await self.manager.call_tool(
             server_name,
@@ -160,12 +221,20 @@ class MCPToolRegistry:
             arguments,
         )
 
+    # ============================================================
+    # CLEAR
+    # ============================================================
+
     def clear(self) -> None:
         """
         Remove all registered tools.
         """
 
         self._tools.clear()
+
+    # ============================================================
+    # INTERNAL
+    # ============================================================
 
     @staticmethod
     def _make_key(
@@ -176,4 +245,6 @@ class MCPToolRegistry:
         Create a unique identifier for an MCP tool.
         """
 
-        return f"{server_name}.{tool_name}"
+        return (
+            f"{server_name}.{tool_name}"
+        )

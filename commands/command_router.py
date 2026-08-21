@@ -16,18 +16,7 @@ class CommandRouter:
         - Handle AI-powered memory summaries
 
     Normal chat is NOT handled here.
-
-    The caller should use:
-
-        provider_manager.chat(...)
-        provider_manager.stream(...)
-
-    for normal AI generation.
     """
-
-    # ============================================================
-    # INITIALIZATION
-    # ============================================================
 
     def __init__(
         self,
@@ -35,51 +24,42 @@ class CommandRouter:
         mcp_registry=None,
     ):
 
-        self.provider_manager = provider_manager
-
-        # --------------------------------------------------------
-        # MCP
-        #
-        # Optional so the existing JARVIS system keeps working
-        # even if MCP has not been initialized yet.
-        # --------------------------------------------------------
-
-        self.mcp_registry = mcp_registry
-
-        # --------------------------------------------------------
-        # Memory
-        # --------------------------------------------------------
-
-        self.memory_commands = MemoryCommands()
-
-        # --------------------------------------------------------
-        # Provider
-        # --------------------------------------------------------
-
-        self.provider_commands = ProviderCommands(
+        self.provider_manager = (
             provider_manager
         )
 
-        # --------------------------------------------------------
-        # Model
-        # --------------------------------------------------------
+        self.mcp_registry = (
+            mcp_registry
+        )
 
-        self.model_commands = ModelCommands(
-            provider_manager.model_manager
+        self.memory_commands = (
+            MemoryCommands()
+        )
+
+        self.provider_commands = (
+            ProviderCommands(
+                provider_manager
+            )
+        )
+
+        self.model_commands = (
+            ModelCommands(
+                provider_manager.model_manager
+            )
         )
 
     # ============================================================
     # MAIN PROCESSOR
     # ============================================================
 
-    def process(self, intent):
+    def process(
+        self,
+        intent,
+    ):
 
         if intent is None:
-            return False, None
 
-        # ========================================================
-        # MEMORY
-        # ========================================================
+            return False, None
 
         result = self.process_memory(
             intent
@@ -88,20 +68,12 @@ class CommandRouter:
         if result is not None:
             return result
 
-        # ========================================================
-        # PROVIDER
-        # ========================================================
-
         result = self.process_provider(
             intent
         )
 
         if result is not None:
             return result
-
-        # ========================================================
-        # MODEL
-        # ========================================================
 
         result = self.process_model(
             intent
@@ -110,10 +82,6 @@ class CommandRouter:
         if result is not None:
             return result
 
-        # ========================================================
-        # MCP
-        # ========================================================
-
         result = self.process_mcp(
             intent
         )
@@ -121,35 +89,24 @@ class CommandRouter:
         if result is not None:
             return result
 
-        # ========================================================
-        # NOT A COMMAND
-        # ========================================================
-
         return False, None
 
     # ============================================================
-    # MEMORY PROCESSING
+    # MEMORY
     # ============================================================
 
-    def process_memory(self, intent):
+    def process_memory(
+        self,
+        intent,
+    ):
 
-        # --------------------------------------------------------
-        # MEMORY SUMMARY
-        # --------------------------------------------------------
-
-        if intent.intent == "memory_summary":
+        if intent.intent == (
+            "memory_summary"
+        ):
 
             return self.handle_memory_summary(
                 intent
             )
-
-        # --------------------------------------------------------
-        # NORMAL MEMORY COMMANDS
-        #
-        # remember
-        # forget
-        # recall
-        # --------------------------------------------------------
 
         handled, response = (
             self.memory_commands.process(
@@ -158,24 +115,22 @@ class CommandRouter:
         )
 
         if handled:
+
             return True, response
 
         return None
 
-    # ============================================================
-    # MEMORY SUMMARY
-    # ============================================================
+    def handle_memory_summary(
+        self,
+        intent,
+    ):
 
-    def handle_memory_summary(self, intent):
-
-        message = intent.entities.get(
-            "message",
-            "What do you know about me?"
+        message = (
+            intent.entities.get(
+                "message",
+                "What do you know about me?",
+            )
         )
-
-        # --------------------------------------------------------
-        # Build complete/relevant memory context.
-        # --------------------------------------------------------
 
         memory_context = (
             self.memory_commands.get_context(
@@ -183,64 +138,53 @@ class CommandRouter:
             )
         )
 
-        # --------------------------------------------------------
-        # Ask the AI to interpret the memory.
-        # --------------------------------------------------------
-
         response = (
             self.provider_manager.chat(
                 message,
-                memory_context=memory_context
+                memory_context=memory_context,
             )
         )
 
         return True, response
 
-    # ============================================================
-    # MEMORY CONTEXT FOR NORMAL CHAT
-    # ============================================================
-
     def get_memory_context(
         self,
-        message
+        message,
     ):
-        """
-        Build memory context for normal AI conversations.
-        """
 
         if not message:
+
             return None
 
         try:
 
-            context = (
+            return (
                 self.memory_commands.get_context(
                     message
                 )
             )
 
-            return context
-
         except Exception as error:
 
             print(
-                f"[COMMAND] Memory context failed: "
+                "[COMMAND] Memory context failed: "
                 f"{error}"
             )
 
             return None
 
     # ============================================================
-    # PROVIDER PROCESSING
+    # PROVIDER
     # ============================================================
 
-    def process_provider(self, intent):
+    def process_provider(
+        self,
+        intent,
+    ):
 
-        # --------------------------------------------------------
-        # SWITCH PROVIDER
-        # --------------------------------------------------------
-
-        if intent.intent == "switch_provider":
+        if intent.intent == (
+            "switch_provider"
+        ):
 
             provider = (
                 intent.entities.get(
@@ -253,84 +197,75 @@ class CommandRouter:
                 return (
                     True,
                     "Please specify which provider "
-                    "you want me to use."
+                    "you want me to use.",
                 )
 
             return (
                 True,
                 self.provider_commands.switch_provider(
                     provider
-                )
+                ),
             )
 
-        # --------------------------------------------------------
-        # CURRENT PROVIDER
-        # --------------------------------------------------------
-
-        if intent.intent == "current_provider":
+        if intent.intent == (
+            "current_provider"
+        ):
 
             return (
                 True,
-                self.provider_commands.current_provider()
+                self.provider_commands.current_provider(),
             )
 
-        # --------------------------------------------------------
-        # LIST PROVIDERS
-        # --------------------------------------------------------
-
-        if intent.intent == "list_providers":
+        if intent.intent == (
+            "list_providers"
+        ):
 
             return (
                 True,
-                self.provider_commands.list_providers()
+                self.provider_commands.list_providers(),
             )
 
-        # --------------------------------------------------------
-        # AUTO PROVIDER MODE
-        # --------------------------------------------------------
-
-        if intent.intent == "auto_provider":
+        if intent.intent == (
+            "auto_provider"
+        ):
 
             return (
                 True,
-                self.provider_commands.enable_auto_mode()
+                self.provider_commands.enable_auto_mode(),
             )
 
         return None
 
     # ============================================================
-    # MODEL PROCESSING
+    # MODEL
     # ============================================================
 
-    def process_model(self, intent):
+    def process_model(
+        self,
+        intent,
+    ):
 
-        # --------------------------------------------------------
-        # CURRENT MODEL
-        # --------------------------------------------------------
-
-        if intent.intent == "current_model":
-
-            return (
-                True,
-                self.model_commands.current_model()
-            )
-
-        # --------------------------------------------------------
-        # LIST MODELS
-        # --------------------------------------------------------
-
-        if intent.intent == "list_models":
+        if intent.intent == (
+            "current_model"
+        ):
 
             return (
                 True,
-                self.model_commands.list_all_models()
+                self.model_commands.current_model(),
             )
 
-        # --------------------------------------------------------
-        # SWITCH MODEL
-        # --------------------------------------------------------
+        if intent.intent == (
+            "list_models"
+        ):
 
-        if intent.intent == "switch_model":
+            return (
+                True,
+                self.model_commands.list_all_models(),
+            )
+
+        if intent.intent == (
+            "switch_model"
+        ):
 
             model = (
                 intent.entities.get(
@@ -343,65 +278,44 @@ class CommandRouter:
                 return (
                     True,
                     "Please specify which model "
-                    "you want me to use."
+                    "you want me to use.",
                 )
 
             return (
                 True,
                 self.model_commands.switch_model(
                     model
-                )
+                ),
             )
 
         return None
 
     # ============================================================
-    # MCP PROCESSING
+    # MCP
     # ============================================================
 
-    def process_mcp(self, intent):
+    def process_mcp(
+        self,
+        intent,
+    ):
         """
-        Route MCP-related intents.
+        Convert an MCP intent into an MCP execution request.
 
-        MCP tool execution is asynchronous, while the existing
-        CommandRouter is synchronous.
-
-        Therefore this method does NOT directly execute MCP tools.
-
-        Instead, it detects MCP intents and returns the MCP request
-        information to the caller.
-
-        Expected intent structure:
-
-            intent.intent == "mcp_tool"
-
-            intent.entities = {
-                "server": "spotify",
-                "tool": "getNowPlaying",
-                "arguments": {}
-            }
-
-        The caller can then execute the tool asynchronously through
-        MCPToolRegistry.
+        Actual asynchronous execution is performed by JarvisEngine.
         """
 
-        if intent.intent != "mcp_tool":
+        if intent.intent != (
+            "mcp_tool"
+        ):
+
             return None
-
-        # --------------------------------------------------------
-        # MCP registry availability
-        # --------------------------------------------------------
 
         if self.mcp_registry is None:
 
             return (
                 True,
-                "[MCP] MCP tool system is not initialized."
+                "[MCP] MCP tool system is not initialized.",
             )
-
-        # --------------------------------------------------------
-        # Extract MCP information
-        # --------------------------------------------------------
 
         server_name = (
             intent.entities.get(
@@ -422,89 +336,61 @@ class CommandRouter:
             )
         )
 
-        # --------------------------------------------------------
-        # Validate server
-        # --------------------------------------------------------
-
         if not server_name:
 
             return (
                 True,
-                "[MCP] No MCP server was specified."
+                "[MCP] No MCP server was specified.",
             )
-
-        # --------------------------------------------------------
-        # Validate tool
-        # --------------------------------------------------------
 
         if not tool_name:
 
             return (
                 True,
-                "[MCP] No MCP tool was specified."
+                "[MCP] No MCP tool was specified.",
             )
 
-        # --------------------------------------------------------
-        # Validate arguments
-        # --------------------------------------------------------
-
         if arguments is None:
+
             arguments = {}
 
         if not isinstance(
             arguments,
-            dict
+            dict,
         ):
 
             return (
                 True,
-                "[MCP] Tool arguments must be a dictionary."
+                "[MCP] Tool arguments must be a dictionary.",
             )
-
-        # --------------------------------------------------------
-        # Verify that the tool exists.
-        #
-        # IMPORTANT:
-        #
-        # We only verify here.
-        #
-        # Actual execution happens asynchronously outside this
-        # synchronous router.
-        # --------------------------------------------------------
 
         try:
 
             registered_tool = (
                 self.mcp_registry.get_tool(
                     server_name,
-                    tool_name
+                    tool_name,
                 )
             )
 
-        except KeyError as error:
+        except KeyError:
 
             return (
                 True,
                 f"[MCP] Tool not found: "
-                f"{server_name}.{tool_name}"
+                f"{server_name}.{tool_name}",
             )
-
-        # --------------------------------------------------------
-        # Return an MCP execution request.
-        #
-        # The second value is intentionally a dictionary rather
-        # than a normal string.
-        #
-        # This allows the engine/API layer to recognize that an
-        # MCP tool needs to be executed.
-        # --------------------------------------------------------
 
         return (
             True,
             {
                 "type": "mcp_tool_call",
-                "server": registered_tool.server_name,
-                "tool": registered_tool.name,
+                "server": (
+                    registered_tool.server_name
+                ),
+                "tool": (
+                    registered_tool.name
+                ),
                 "arguments": arguments,
-            }
+            },
         )

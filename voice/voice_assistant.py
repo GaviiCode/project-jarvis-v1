@@ -1,8 +1,14 @@
+import asyncio
+import difflib
+import os
 import queue
 import re
+import subprocess
+import sys
 import threading
 import time
 import wave
+from concurrent.futures import Future
 
 import numpy as np
 import sounddevice as sd
@@ -19,6 +25,15 @@ from voice.speech_formatter import SpeechFormatter
 from providers.provider_manager import ProviderManager
 from brain.intent_parser import IntentParser
 from commands.command_router import CommandRouter
+
+from automation.mcp.manager import (
+    MCPManager,
+    create_spotify_config,
+)
+
+from automation.mcp.tool_registry import (
+    MCPToolRegistry,
+)
 
 
 class VoiceAssistant:
@@ -41,7 +56,19 @@ class VoiceAssistant:
             ↓
         CommandRouter / ProviderManager
             ↓
-        LLM STREAM
+        ┌─────────────────────────────────────────────┐
+        │                                             │
+        │ MCP command                                 │
+        │     ↓                                       │
+        │ MCPToolRegistry                             │
+        │     ↓                                       │
+        │ MCPManager                                  │
+        │     ↓                                       │
+        │ Spotify MCP                                 │
+        │                                             │
+        └─────────────────────────────────────────────┘
+            ↓
+        LLM STREAM / MCP RESULT
             ↓
         GUI callback
             ↓
@@ -64,6 +91,17 @@ class VoiceAssistant:
         immediately stop playback.
 
     Normal/long speech is ignored.
+
+    MCP:
+
+        VoiceAssistant owns its own MCPManager and
+        MCPToolRegistry, running on a dedicated asyncio
+        event-loop thread, exactly like JarvisEngine does.
+
+        This means Spotify (and any other connected MCP
+        server) is available both through the FastAPI
+        text/voice endpoints, since they both route through
+        this class.
     """
 
     # ======================================================
@@ -96,6 +134,19 @@ class VoiceAssistant:
 
     # Give the speaker/microphone a tiny settling period.
     INTERRUPT_START_DELAY = 0.35
+
+    # ======================================================
+    # SPOTIFY DEVICE / LAUNCH
+    # ======================================================
+
+    # Minimum fuzzy-match score (0-1) before we trust a search
+    # result actually matches what the user asked for.
+    SPOTIFY_MATCH_THRESHOLD = 0.35
+
+    # How many times to poll getAvailableDevices after trying
+    # to launch Spotify, and how long to wait between polls.
+    SPOTIFY_DEVICE_POLL_ATTEMPTS = 12
+    SPOTIFY_DEVICE_POLL_DELAY = 2.0
 
     # ======================================================
     # INIT
@@ -326,6 +377,57 @@ class VoiceAssistant:
         )
 
         # ==================================================
+        # MCP SYSTEM
+        # ==================================================
+
+        self.mcp_manager = None
+        self.mcp_registry = None
+
+        self._mcp_loop = None
+        self._mcp_thread = None
+
+        self._mcp_ready = threading.Event()
+
+        self._mcp_initialized = threading.Event()
+
+        self._mcp_initialization_error = None
+
+        self._mcp_lifecycle_future: Future | None = None
+
+        self._mcp_shutdown_event = None
+
+        print()
+        print(
+            "[VOICE] Initializing MCP system..."
+        )
+
+        try:
+
+            self.initialize_mcp()
+
+        except Exception as error:
+
+            # --------------------------------------------------
+            # MCP/Spotify is treated as optional.
+            #
+            # If it fails (Spotify server missing, auth issue,
+            # etc.) JARVIS still starts up and falls back to
+            # normal AI chat. mcp_registry stays None and
+            # CommandRouter.process_mcp() reports the tool
+            # system as unavailable instead of crashing.
+            # --------------------------------------------------
+
+            print()
+            print(
+                "[VOICE] MCP system unavailable: "
+                f"{error}"
+            )
+
+            self.mcp_manager = None
+
+            self.mcp_registry = None
+
+        # ==================================================
         # COMMAND SYSTEM
         # ==================================================
 
@@ -337,7 +439,8 @@ class VoiceAssistant:
         self.intent_parser = IntentParser()
 
         self.command_router = CommandRouter(
-            self.provider_manager
+            self.provider_manager,
+            mcp_registry=self.mcp_registry,
         )
 
         # ==================================================
@@ -390,6 +493,1631 @@ class VoiceAssistant:
                 f"[VOICE CALLBACK ERROR] "
                 f"{error}"
             )
+
+    # ======================================================
+    # MCP INITIALIZATION
+    # ======================================================
+
+    def initialize_mcp(self):
+        """
+        Initialize the MCP runtime.
+
+        Creates a dedicated asyncio event loop in a background
+        thread and starts the persistent MCP lifecycle coroutine.
+
+        Mirrors JarvisEngine.initialize_mcp().
+        """
+
+        print()
+        print(
+            "[MCP] Initializing MCP system..."
+        )
+
+        # --------------------------------------------------------
+        # Reset state
+        # --------------------------------------------------------
+
+        self._mcp_ready.clear()
+        self._mcp_initialized.clear()
+
+        self._mcp_initialization_error = None
+        self._mcp_shutdown_event = None
+
+        # --------------------------------------------------------
+        # Create manager and registry
+        # --------------------------------------------------------
+
+        self.mcp_manager = MCPManager()
+
+        self.mcp_registry = MCPToolRegistry(
+            self.mcp_manager
+        )
+
+        # --------------------------------------------------------
+        # Start event-loop thread
+        # --------------------------------------------------------
+
+        self._mcp_thread = threading.Thread(
+            target=self._run_mcp_loop,
+            name="JARVIS-MCP",
+            daemon=True,
+        )
+
+        self._mcp_thread.start()
+
+        # --------------------------------------------------------
+        # Wait for loop
+        # --------------------------------------------------------
+
+        if not self._mcp_ready.wait(
+            timeout=10
+        ):
+
+            raise RuntimeError(
+                "MCP event loop failed to start."
+            )
+
+        # --------------------------------------------------------
+        # Start lifecycle
+        # --------------------------------------------------------
+
+        self._mcp_lifecycle_future = (
+            asyncio.run_coroutine_threadsafe(
+                self._mcp_lifecycle(),
+                self._mcp_loop,
+            )
+        )
+
+        # --------------------------------------------------------
+        # Wait for actual MCP initialization
+        # --------------------------------------------------------
+
+        if not self._mcp_initialized.wait(
+            timeout=30
+        ):
+
+            print(
+                "[MCP] MCP initialization timed out."
+            )
+
+            self.shutdown_mcp()
+
+            raise RuntimeError(
+                "MCP initialization timed out."
+            )
+
+        # --------------------------------------------------------
+        # Check initialization error
+        # --------------------------------------------------------
+
+        if self._mcp_initialization_error is not None:
+
+            error = (
+                self._mcp_initialization_error
+            )
+
+            print(
+                "[MCP] Initialization failed: "
+                f"{error}"
+            )
+
+            self.shutdown_mcp()
+
+            raise RuntimeError(
+                f"MCP initialization failed: {error}"
+            )
+
+        print(
+            "[MCP] MCP system ready."
+        )
+
+    # ======================================================
+    # MCP EVENT LOOP
+    # ======================================================
+
+    def _run_mcp_loop(self):
+        """
+        Run the dedicated MCP asyncio event loop.
+        """
+
+        loop = asyncio.new_event_loop()
+
+        asyncio.set_event_loop(
+            loop
+        )
+
+        self._mcp_loop = loop
+
+        print(
+            "[MCP] Async event loop started."
+        )
+
+        self._mcp_ready.set()
+
+        try:
+
+            loop.run_forever()
+
+        finally:
+
+            try:
+
+                pending = asyncio.all_tasks(
+                    loop
+                )
+
+                if pending:
+
+                    for task in pending:
+
+                        task.cancel()
+
+                    loop.run_until_complete(
+                        asyncio.gather(
+                            *pending,
+                            return_exceptions=True,
+                        )
+                    )
+
+            except Exception as error:
+
+                print(
+                    "[MCP] Event loop shutdown error: "
+                    f"{error}"
+                )
+
+            finally:
+
+                try:
+
+                    asyncio.set_event_loop(
+                        None
+                    )
+
+                except Exception:
+
+                    pass
+
+                loop.close()
+
+    # ======================================================
+    # MCP LIFECYCLE
+    # ======================================================
+
+    async def _mcp_lifecycle(self):
+        """
+        Own the complete MCP connection lifecycle.
+        """
+
+        shutdown_event = asyncio.Event()
+
+        self._mcp_shutdown_event = (
+            shutdown_event
+        )
+
+        connected = False
+
+        try:
+
+            # ----------------------------------------------------
+            # CONNECT
+            # ----------------------------------------------------
+
+            await self._connect_mcp_servers()
+
+            connected = True
+
+            print(
+                "[MCP] MCP lifecycle owner active."
+            )
+
+            # ----------------------------------------------------
+            # Initialization complete
+            # ----------------------------------------------------
+
+            self._mcp_initialization_error = None
+
+            self._mcp_initialized.set()
+
+            # ----------------------------------------------------
+            # Remain alive
+            # ----------------------------------------------------
+
+            await shutdown_event.wait()
+
+        except asyncio.CancelledError:
+
+            print(
+                "[MCP] MCP lifecycle task cancelled."
+            )
+
+            if not self._mcp_initialized.is_set():
+
+                self._mcp_initialization_error = (
+                    RuntimeError(
+                        "MCP lifecycle task was cancelled."
+                    )
+                )
+
+                self._mcp_initialized.set()
+
+            raise
+
+        except Exception as error:
+
+            self._mcp_initialization_error = error
+
+            self._mcp_initialized.set()
+
+            print(
+                "[MCP] MCP lifecycle error: "
+                f"{error}"
+            )
+
+        finally:
+
+            if connected:
+
+                print(
+                    "[MCP] MCP lifecycle shutting down..."
+                )
+
+                try:
+
+                    await self.mcp_manager.disconnect_all()
+
+                    print(
+                        "[MCP] MCP servers disconnected."
+                    )
+
+                except Exception as error:
+
+                    print(
+                        "[MCP] MCP disconnect error: "
+                        f"{error}"
+                    )
+
+            self._mcp_shutdown_event = None
+
+    # ======================================================
+    # MCP SERVER CONNECTION
+    # ======================================================
+
+    async def _connect_mcp_servers(self):
+        """
+        Connect configured MCP servers and discover tools.
+        """
+
+        # --------------------------------------------------------
+        # Spotify
+        # --------------------------------------------------------
+
+        print(
+            "[MCP] Connecting to Spotify..."
+        )
+
+        await self.mcp_manager.connect_server(
+            create_spotify_config()
+        )
+
+        print(
+            "[MCP] Spotify connected."
+        )
+
+        # --------------------------------------------------------
+        # Discover tools
+        # --------------------------------------------------------
+
+        print(
+            "[MCP] Discovering Spotify tools..."
+        )
+
+        tools = await self.mcp_registry.discover_server(
+            "spotify"
+        )
+
+        print(
+            f"[MCP] Registered {len(tools)} Spotify tools."
+        )
+
+        for tool in tools:
+
+            print(
+                f"[MCP]   - "
+                f"{tool.server_name}.{tool.name}"
+            )
+
+        print()
+
+    # ======================================================
+    # MCP TOOL EXECUTION
+    # ======================================================
+
+    def execute_mcp_tool(
+        self,
+        server_name: str,
+        tool_name: str,
+        arguments: dict | None = None,
+    ):
+        """
+        Execute an MCP tool from synchronous JARVIS code.
+        """
+
+        if self.mcp_registry is None:
+
+            raise RuntimeError(
+                "MCP registry is not initialized."
+            )
+
+        if self._mcp_loop is None:
+
+            raise RuntimeError(
+                "MCP event loop is not running."
+            )
+
+        if arguments is None:
+
+            arguments = {}
+
+        # --------------------------------------------------------
+        # Verify lifecycle
+        # --------------------------------------------------------
+
+        lifecycle_future = (
+            self._mcp_lifecycle_future
+        )
+
+        if (
+            lifecycle_future is not None
+            and lifecycle_future.done()
+        ):
+
+            raise RuntimeError(
+                "MCP lifecycle is no longer running."
+            )
+
+        # --------------------------------------------------------
+        # Execute asynchronously on MCP loop
+        # --------------------------------------------------------
+
+        future = (
+            asyncio.run_coroutine_threadsafe(
+                self.mcp_registry.call_tool(
+                    server_name,
+                    tool_name,
+                    arguments,
+                ),
+                self._mcp_loop,
+            )
+        )
+
+        return future.result(
+            timeout=60
+        )
+
+    # ======================================================
+    # MCP RESULT TEXT
+    # ======================================================
+
+    @staticmethod
+    def _extract_text_from_content(
+        content,
+    ) -> str:
+        """
+        Extract text from MCP content items.
+        """
+
+        if not content:
+
+            return ""
+
+        texts = []
+
+        for item in content:
+
+            text = getattr(
+                item,
+                "text",
+                None
+            )
+
+            if text:
+
+                texts.append(
+                    str(text)
+                )
+
+        return "\n".join(
+            texts
+        )
+
+    # ======================================================
+    # MCP RESULT FORMATTER
+    # ======================================================
+
+    @classmethod
+    def format_mcp_result(
+        cls,
+        result,
+    ) -> str:
+        """
+        Convert an MCP CallToolResult into readable text.
+        """
+
+        if result is None:
+
+            return (
+                "The MCP tool returned no result."
+            )
+
+        # --------------------------------------------------------
+        # Error
+        # --------------------------------------------------------
+
+        if getattr(
+            result,
+            "is_error",
+            False
+        ):
+
+            content = getattr(
+                result,
+                "content",
+                None
+            )
+
+            text = cls._extract_text_from_content(
+                content
+            )
+
+            if text:
+
+                return text
+
+            return (
+                "The MCP tool returned an error."
+            )
+
+        # --------------------------------------------------------
+        # Normal content
+        # --------------------------------------------------------
+
+        content = getattr(
+            result,
+            "content",
+            None
+        )
+
+        text = cls._extract_text_from_content(
+            content
+        )
+
+        if text:
+
+            return text
+
+        # --------------------------------------------------------
+        # Structured content
+        # --------------------------------------------------------
+
+        structured = getattr(
+            result,
+            "structured_content",
+            None
+        )
+
+        if structured:
+
+            return str(
+                structured
+            )
+
+        return str(
+            result
+        )
+
+    # ======================================================
+    # MCP SEARCH RESULT HELPERS
+    # ======================================================
+
+    # Matches lines like:
+    #
+    #   1. "Born To Shine" by AP Dhillon (Album Name) - ID: 58f4twRnbZOOVUhMUpplJ4
+    #
+    # Title and artist are optional/quoted-or-not to tolerate
+    # slightly different MCP server formatting.
+    _SPOTIFY_RESULT_LINE = re.compile(
+        r"""
+        ^\s*\d+\.\s*
+        "?(?P<title>[^"\n]+?)"?\s*
+        (?:by\s+(?P<artist>[^(\n]+?))?\s*
+        (?:\([^)]*\))?\s*
+        -\s*ID:\s*(?P<id>[A-Za-z0-9]+)
+        """,
+        re.IGNORECASE | re.VERBOSE,
+    )
+
+    @classmethod
+    def _extract_spotify_candidates(
+        cls,
+        result,
+    ) -> list[dict]:
+        """
+        Parse a searchSpotify result into a list of candidate
+        tracks, each with title, artist (if present), and id.
+        """
+
+        text = cls.format_mcp_result(
+            result
+        )
+
+        if not text:
+
+            return []
+
+        candidates = []
+
+        for line in text.splitlines():
+
+            match = cls._SPOTIFY_RESULT_LINE.match(
+                line
+            )
+
+            if not match:
+
+                continue
+
+            candidates.append(
+                {
+                    "title": (
+                        match.group("title") or ""
+                    ).strip(),
+
+                    "artist": (
+                        match.group("artist") or ""
+                    ).strip(),
+
+                    "id": match.group("id"),
+                }
+            )
+
+        if candidates:
+
+            return candidates
+
+        # ------------------------------------------------------
+        # Fallback: no structured lines matched. Grab every
+        # "ID: XXXX" occurrence with no title/artist info, so
+        # we can still fall back to "first result" behavior.
+        # ------------------------------------------------------
+
+        for match in re.finditer(
+            r"\bID:\s*([A-Za-z0-9]+)",
+            text,
+            flags=re.IGNORECASE,
+        ):
+
+            candidates.append(
+                {
+                    "title": "",
+                    "artist": "",
+                    "id": match.group(1),
+                }
+            )
+
+        if candidates:
+
+            return candidates
+
+        # ------------------------------------------------------
+        # Last resort: bare spotify:track:XXXX URI.
+        # ------------------------------------------------------
+
+        uri_match = re.search(
+            r"spotify:track:([A-Za-z0-9]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+
+        if uri_match:
+
+            candidates.append(
+                {
+                    "title": "",
+                    "artist": "",
+                    "id": uri_match.group(1),
+                }
+            )
+
+        return candidates
+
+    @classmethod
+    def _score_spotify_candidate(
+        cls,
+        query: str,
+        candidate: dict,
+    ) -> float:
+        """
+        Fuzzy-match a candidate against the spoken query.
+
+        Title and artist are scored SEPARATELY and the higher
+        of the two wins. This matters because:
+
+            "play born to shine"
+                -> should match on TITLE
+
+            "play drake"
+                -> should match on ARTIST (there's rarely a
+                   song literally titled "Drake")
+
+        Scoring only the combined "title artist" string (the
+        old approach) made artist-only requests score badly
+        against everything, which caused the fallback to
+        "first result" - i.e. effectively random songs.
+
+        Returns 0.0-1.0.
+        """
+
+        query_lower = query.strip().lower()
+
+        title = (
+            candidate.get("title", "") or ""
+        ).strip().lower()
+
+        artist = (
+            candidate.get("artist", "") or ""
+        ).strip().lower()
+
+        title_score = (
+            difflib.SequenceMatcher(
+                None,
+                query_lower,
+                title,
+            ).ratio()
+            if title
+            else 0.0
+        )
+
+        artist_score = (
+            difflib.SequenceMatcher(
+                None,
+                query_lower,
+                artist,
+            ).ratio()
+            if artist
+            else 0.0
+        )
+
+        # Also check whether the query appears as a whole word
+        # inside the artist name (handles "play drake" against
+        # an artist field like "Drake" or "Drake, 21 Savage"
+        # far more reliably than pure character-diff ratio,
+        # since SequenceMatcher penalizes length differences
+        # heavily).
+        if artist and query_lower in artist:
+
+            artist_score = max(
+                artist_score,
+                0.9,
+            )
+
+        if title and query_lower in title:
+
+            title_score = max(
+                title_score,
+                0.9,
+            )
+
+        return max(
+            title_score,
+            artist_score,
+        )
+
+    @classmethod
+    def _select_best_spotify_candidate(
+        cls,
+        result,
+        query: str | None = None,
+    ) -> dict | None:
+        """
+        Pick the search-result track that best matches what the
+        user actually asked for, instead of blindly trusting
+        Spotify's top-ranked result.
+
+        Returns the full candidate dict (title/artist/id) so
+        the caller can build a spoken response like
+        "Playing Born To Shine by AP Dhillon" instead of ever
+        reading a raw ID/URI out loud.
+
+        Falls back to the first candidate when there's no query
+        to compare against, or when none of the candidates score
+        above SPOTIFY_MATCH_THRESHOLD (better to play something
+        close than nothing).
+        """
+
+        candidates = cls._extract_spotify_candidates(
+            result
+        )
+
+        if not candidates:
+
+            return None
+
+        if not query:
+
+            return candidates[0]
+
+        best_candidate = None
+
+        best_score = -1.0
+
+        for candidate in candidates:
+
+            score = cls._score_spotify_candidate(
+                query,
+                candidate,
+            )
+
+            print(
+                "[SPOTIFY] Candidate: "
+                f"\"{candidate.get('title')}\" by "
+                f"{candidate.get('artist')} "
+                f"(score={score:.2f})"
+            )
+
+            if score > best_score:
+
+                best_score = score
+
+                best_candidate = candidate
+
+        if (
+            best_candidate is not None
+            and best_score >= cls.SPOTIFY_MATCH_THRESHOLD
+        ):
+
+            print(
+                "[SPOTIFY] Best match: "
+                f"\"{best_candidate.get('title')}\" by "
+                f"{best_candidate.get('artist')} "
+                f"(score={best_score:.2f})"
+            )
+
+            return best_candidate
+
+        print(
+            "[SPOTIFY] No confident match "
+            f"(best score={best_score:.2f}). "
+            "Falling back to first result."
+        )
+
+        return candidates[0]
+
+    # ======================================================
+    # SPOTIFY URI
+    # ======================================================
+
+    @staticmethod
+    def _spotify_track_uri(
+        track_id: str,
+    ) -> str:
+
+        return (
+            f"spotify:track:{track_id}"
+        )
+
+    # ======================================================
+    # SPOTIFY DEVICE HANDLING
+    # ======================================================
+
+    def _get_spotify_devices_text(
+        self,
+    ) -> str:
+        """
+        Fetch and format the current Spotify device list.
+        Returns an empty string on failure.
+        """
+
+        try:
+
+            result = self.execute_mcp_tool(
+                "spotify",
+                "getAvailableDevices",
+                {},
+            )
+
+        except Exception as error:
+
+            print(
+                "[SPOTIFY] getAvailableDevices failed: "
+                f"{error}"
+            )
+
+            return ""
+
+        return self.format_mcp_result(
+            result
+        )
+
+    @staticmethod
+    def _devices_text_indicates_none(
+        text: str,
+    ) -> bool:
+        """
+        Best-effort check for whether a device list response
+        means "nothing is available right now".
+        """
+
+        if not text or not text.strip():
+
+            return True
+
+        lowered = text.lower()
+
+        no_device_phrases = (
+            "no device",
+            "no active device",
+            "no devices found",
+            "no devices available",
+            "0 device",
+        )
+
+        return any(
+            phrase in lowered
+            for phrase in no_device_phrases
+        )
+
+    def _launch_spotify_app(
+        self,
+    ) -> None:
+        """
+        Attempt to open the Spotify desktop app (or the user's
+        default handler for the spotify: URI). Falls back to the
+        web player if that isn't possible.
+
+        This never raises - launch failures are logged and the
+        caller decides how to proceed (e.g. tell the user to
+        open Spotify manually).
+        """
+
+        print(
+            "[SPOTIFY] No active device found. "
+            "Attempting to launch Spotify..."
+        )
+
+        try:
+
+            if sys.platform.startswith("win"):
+
+                # Uses the spotify: URI, which the installed
+                # desktop app (or Windows Store version)
+                # registers as its protocol handler.
+                os.startfile(  # noqa: S606 - Windows-only call
+                    "spotify:"
+                )
+
+                return
+
+            if sys.platform == "darwin":
+
+                subprocess.Popen(
+                    [
+                        "open",
+                        "-a",
+                        "Spotify",
+                    ]
+                )
+
+                return
+
+            subprocess.Popen(
+                [
+                    "xdg-open",
+                    "spotify:",
+                ]
+            )
+
+        except Exception as error:
+
+            print(
+                "[SPOTIFY] Could not launch the Spotify "
+                f"app: {error}"
+            )
+
+            # Fall back to the web player so playback still
+            # has a chance of working.
+
+            try:
+
+                import webbrowser
+
+                webbrowser.open(
+                    "https://open.spotify.com"
+                )
+
+            except Exception as web_error:
+
+                print(
+                    "[SPOTIFY] Could not open the Spotify "
+                    f"web player either: {web_error}"
+                )
+
+    def _ensure_spotify_active_device(
+        self,
+    ) -> bool:
+        """
+        Make sure at least one Spotify device is available
+        before attempting playback.
+
+        Returns True once a device appears to be available,
+        False if none showed up after launching Spotify and
+        polling for it.
+        """
+
+        devices_text = (
+            self._get_spotify_devices_text()
+        )
+
+        if not self._devices_text_indicates_none(
+            devices_text
+        ):
+
+            return True
+
+        # --------------------------------------------------------
+        # No device yet - try to launch Spotify and poll.
+        #
+        # Let the user know out loud (fire-and-forget, not
+        # blocking) since a cold Spotify start plus Connect
+        # device registration can take up to ~20+ seconds.
+        # --------------------------------------------------------
+
+        self._emit_response_chunk(
+            "Opening Spotify for you, one moment..."
+        )
+
+        self._queue_speech(
+            "Opening Spotify for you, one moment."
+        )
+
+        self._launch_spotify_app()
+
+        for attempt in range(
+            self.SPOTIFY_DEVICE_POLL_ATTEMPTS
+        ):
+
+            time.sleep(
+                self.SPOTIFY_DEVICE_POLL_DELAY
+            )
+
+            devices_text = (
+                self._get_spotify_devices_text()
+            )
+
+            if not self._devices_text_indicates_none(
+                devices_text
+            ):
+
+                print(
+                    "[SPOTIFY] Device became available "
+                    f"after {attempt + 1} "
+                    "poll(s)."
+                )
+
+                return True
+
+        print(
+            "[SPOTIFY] No device became available after "
+            "launching Spotify."
+        )
+
+        return False
+
+    # ======================================================
+    # MCP COMMAND HANDLER
+    # ======================================================
+
+    def handle_mcp_tool_request(
+        self,
+        request: dict,
+    ):
+        """
+        Execute an MCP request generated by CommandRouter, and
+        speak the result through the normal TTS pipeline.
+
+        Supports both:
+
+            Normal one-step MCP calls
+
+        and:
+
+            Spotify multi-step calls
+            (searchSpotify -> playMusic / addToQueue).
+        """
+
+        server_name = request.get(
+            "server"
+        )
+
+        tool_name = request.get(
+            "tool"
+        )
+
+        arguments = request.get(
+            "arguments",
+            {}
+        )
+
+        if arguments is None:
+
+            arguments = {}
+
+        print()
+        print(
+            "[MCP] Executing tool:"
+        )
+
+        print(
+            f"[MCP] Server: {server_name}"
+        )
+
+        print(
+            f"[MCP] Tool: {tool_name}"
+        )
+
+        print(
+            f"[MCP] Arguments: {arguments}"
+        )
+
+        # ==================================================
+        # VALIDATION
+        # ==================================================
+
+        if not server_name:
+
+            response = (
+                "[MCP] No MCP server was specified."
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        if not tool_name:
+
+            response = (
+                "[MCP] No MCP tool was specified."
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        # ==================================================
+        # SPECIAL JARVIS ACTION
+        # ==================================================
+
+        jarvis_action = arguments.get(
+            "_jarvis_action"
+        )
+
+        # IMPORTANT:
+        #
+        # _jarvis_action is JARVIS metadata.
+        #
+        # It must NEVER be sent to the actual Spotify MCP tool.
+
+        clean_arguments = dict(
+            arguments
+        )
+
+        clean_arguments.pop(
+            "_jarvis_action",
+            None,
+        )
+
+        # ==================================================
+        # EXECUTE FIRST TOOL
+        # ==================================================
+
+        try:
+
+            result = self.execute_mcp_tool(
+                server_name,
+                tool_name,
+                clean_arguments,
+            )
+
+        except Exception as error:
+
+            print()
+            print(
+                f"[MCP ERROR] {error}"
+            )
+
+            response = (
+                f"I couldn't execute "
+                f"{server_name}.{tool_name}: "
+                f"{error}"
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        print()
+        print(
+            "[MCP] Tool execution successful."
+        )
+
+        # ==================================================
+        # MULTI-STEP SPOTIFY ACTION
+        # ==================================================
+
+        if (
+            server_name == "spotify"
+            and tool_name == "searchSpotify"
+            and jarvis_action in (
+                "play_first_result",
+                "queue_first_result",
+            )
+        ):
+
+            return self._handle_spotify_search_action(
+                result,
+                jarvis_action,
+                query=clean_arguments.get(
+                    "query"
+                ),
+            )
+
+        # ==================================================
+        # NORMAL MCP RESPONSE
+        # ==================================================
+
+        response = self.format_mcp_result(
+            result
+        )
+
+        self._speak_and_finish(
+            response
+        )
+
+        return response
+
+    # ======================================================
+    # SPOTIFY SEARCH ACTION
+    # ======================================================
+
+    def _handle_spotify_search_action(
+        self,
+        search_result,
+        action: str,
+        query: str | None = None,
+    ):
+        """
+        Continue a Spotify search into a playback/queue action.
+
+        Supported actions:
+
+            play_first_result
+            queue_first_result
+
+        `query` is the original spoken search text (e.g.
+        "born to shine" or "drake"), used to pick the
+        best-matching candidate out of the search results
+        rather than blindly trusting whatever Spotify ranked
+        first.
+        """
+
+        # --------------------------------------------------------
+        # Pick the best-matching candidate
+        # --------------------------------------------------------
+
+        candidate = (
+            self._select_best_spotify_candidate(
+                search_result,
+                query,
+            )
+        )
+
+        if not candidate or not candidate.get("id"):
+
+            print()
+            print(
+                "[SPOTIFY] No track ID found in search result."
+            )
+
+            response = (
+                "I couldn't find a matching Spotify track."
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        track_id = candidate["id"]
+
+        track_title = candidate.get("title") or ""
+
+        track_artist = candidate.get("artist") or ""
+
+        # --------------------------------------------------------
+        # Build Spotify URI
+        # --------------------------------------------------------
+
+        track_uri = (
+            self._spotify_track_uri(
+                track_id
+            )
+        )
+
+        print()
+        print(
+            "[SPOTIFY] Track selected: "
+            f"\"{track_title}\" by {track_artist}"
+        )
+
+        print(
+            f"[SPOTIFY] Track ID: {track_id}"
+        )
+
+        print(
+            f"[SPOTIFY] URI: {track_uri}"
+        )
+
+        # --------------------------------------------------------
+        # Human-readable label for spoken responses.
+        #
+        # We NEVER speak the raw ID/URI - if the search result
+        # didn't include a parseable title, we fall back to a
+        # generic phrase instead of reading out an ID.
+        # --------------------------------------------------------
+
+        if track_title and track_artist:
+
+            track_label = (
+                f"{track_title} by {track_artist}"
+            )
+
+        elif track_title:
+
+            track_label = track_title
+
+        else:
+
+            track_label = None
+
+        # ==================================================
+        # PLAY
+        # ==================================================
+
+        if action == "play_first_result":
+
+            next_tool = "playMusic"
+
+            next_arguments = {
+                "uri": track_uri
+            }
+
+            print()
+            print(
+                "[SPOTIFY] Starting playback..."
+            )
+
+        # ==================================================
+        # QUEUE
+        # ==================================================
+
+        elif action == "queue_first_result":
+
+            next_tool = "addToQueue"
+
+            next_arguments = {
+                "uri": track_uri
+            }
+
+            print()
+            print(
+                "[SPOTIFY] Adding track to queue..."
+            )
+
+        else:
+
+            response = (
+                f"Unknown Spotify action: {action}"
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        # ==================================================
+        # ENSURE AN ACTIVE DEVICE EXISTS
+        #
+        # playMusic / addToQueue both require an active
+        # Spotify device. Instead of erroring out and asking
+        # the user to open Spotify manually, try launching it
+        # ourselves and wait for it to register.
+        # ==================================================
+
+        device_ready = (
+            self._ensure_spotify_active_device()
+        )
+
+        if not device_ready:
+
+            response = (
+                "I opened Spotify, but it's still starting up. "
+                "Give it a few seconds and ask me again."
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        # ==================================================
+        # EXECUTE SECOND TOOL
+        # ==================================================
+
+        try:
+
+            result = self.execute_mcp_tool(
+                "spotify",
+                next_tool,
+                next_arguments,
+            )
+
+        except Exception as error:
+
+            print()
+            print(
+                f"[SPOTIFY ERROR] {error}"
+            )
+
+            label = track_label or "that track"
+
+            if action == "play_first_result":
+
+                response = (
+                    f"I found {label}, but I couldn't "
+                    f"start playback: {error}"
+                )
+
+            else:
+
+                response = (
+                    f"I found {label}, but I couldn't "
+                    f"add it to the queue: {error}"
+                )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        print()
+        print(
+            f"[SPOTIFY] {next_tool} successful."
+        )
+
+        # ==================================================
+        # RESPONSE
+        #
+        # Always built from the title/artist WE matched, never
+        # from the raw MCP tool_response text - some Spotify
+        # MCP servers echo the URI/ID back in that text, and
+        # speaking that out loud is exactly the bug we're
+        # fixing here.
+        # ==================================================
+
+        if action == "play_first_result":
+
+            if track_label:
+
+                response = f"Playing {track_label}."
+
+            else:
+
+                response = "Playing it now."
+
+        else:
+
+            if track_label:
+
+                response = f"Added {track_label} to your queue."
+
+            else:
+
+                response = "Added it to your queue."
+
+        self._speak_and_finish(
+            response
+        )
+
+        return response
+
+    # ======================================================
+    # SPEAK + FINISH HELPER
+    # ======================================================
+
+    def _speak_and_finish(
+        self,
+        response,
+    ):
+        """
+        Emit an MCP/command response to the GUI, queue it for
+        TTS, and wait for playback to finish - matching how
+        normal command responses are handled.
+        """
+
+        if not response:
+
+            return
+
+        response = str(response).strip()
+
+        if not response:
+
+            return
+
+        print()
+        print(
+            f"JARVIS > {response}"
+        )
+
+        print()
+
+        self._emit_response_chunk(
+            response
+        )
+
+        self._queue_speech(
+            response
+        )
+
+        self._finish_tts_session()
+
+    # ======================================================
+    # MCP SHUTDOWN
+    # ======================================================
+
+    def shutdown_mcp(self):
+        """
+        Shut down the MCP subsystem.
+
+        Shutdown order:
+
+            1. Signal lifecycle coroutine.
+            2. Wait for disconnect.
+            3. Wait for lifecycle completion.
+            4. Stop event loop.
+            5. Wait for thread.
+            6. Clear state.
+        """
+
+        loop = self._mcp_loop
+
+        if loop is None:
+
+            return
+
+        print(
+            "[MCP] Shutting down MCP system..."
+        )
+
+        # --------------------------------------------------------
+        # Signal shutdown
+        # --------------------------------------------------------
+
+        shutdown_event = (
+            self._mcp_shutdown_event
+        )
+
+        if shutdown_event is not None:
+
+            try:
+
+                loop.call_soon_threadsafe(
+                    shutdown_event.set
+                )
+
+            except Exception as error:
+
+                print(
+                    "[MCP] Shutdown signal error: "
+                    f"{error}"
+                )
+
+        # --------------------------------------------------------
+        # Wait for lifecycle
+        # --------------------------------------------------------
+
+        lifecycle_future = (
+            self._mcp_lifecycle_future
+        )
+
+        if lifecycle_future is not None:
+
+            try:
+
+                lifecycle_future.result(
+                    timeout=30
+                )
+
+            except Exception as error:
+
+                print(
+                    "[MCP] Lifecycle shutdown error: "
+                    f"{error}"
+                )
+
+        # --------------------------------------------------------
+        # Stop event loop
+        # --------------------------------------------------------
+
+        try:
+
+            loop.call_soon_threadsafe(
+                loop.stop
+            )
+
+        except Exception as error:
+
+            print(
+                "[MCP] Event loop stop error: "
+                f"{error}"
+            )
+
+        # --------------------------------------------------------
+        # Wait for thread
+        # --------------------------------------------------------
+
+        thread = self._mcp_thread
+
+        if (
+            thread is not None
+            and thread.is_alive()
+        ):
+
+            thread.join(
+                timeout=10
+            )
+
+        # --------------------------------------------------------
+        # Clear state
+        # --------------------------------------------------------
+
+        self._mcp_loop = None
+        self._mcp_thread = None
+
+        self._mcp_ready.clear()
+        self._mcp_initialized.clear()
+
+        self._mcp_lifecycle_future = None
+        self._mcp_shutdown_event = None
+        self._mcp_initialization_error = None
+
+        print(
+            "[MCP] Async event loop stopped."
+        )
+
+        print(
+            "[MCP] MCP system stopped."
+        )
 
     # ======================================================
     # INTERRUPTION COMMAND FILTER
@@ -1731,6 +3459,25 @@ class VoiceAssistant:
             command_response = None
 
         # ==================================================
+        # MCP TOOL CALL
+        # ==================================================
+
+        if (
+            handled
+            and isinstance(
+                command_response,
+                dict,
+            )
+            and command_response.get(
+                "type"
+            ) == "mcp_tool_call"
+        ):
+
+            return self.handle_mcp_tool_request(
+                command_response
+            )
+
+        # ==================================================
         # INTERNAL COMMAND
         # ==================================================
 
@@ -1767,6 +3514,44 @@ class VoiceAssistant:
             "[BRAIN] Streaming response..."
         )
 
+        # --------------------------------------------------------
+        # MEMORY CONTEXT
+        #
+        # This was previously never fetched in the voice path -
+        # provider_manager.stream() was called with no memory
+        # context at all, so Gemini/Ollama never saw stored
+        # memories. CommandRouter.get_memory_context() already
+        # does the retrieval; it just wasn't being called here.
+        # --------------------------------------------------------
+
+        try:
+
+            memory_context = (
+                self.command_router.get_memory_context(
+                    message
+                )
+            )
+
+            if memory_context:
+
+                print(
+                    "[MEMORY] Memory context attached."
+                )
+
+            else:
+
+                print(
+                    "[MEMORY] No memory context available."
+                )
+
+        except Exception as error:
+
+            print(
+                f"[MEMORY] Context lookup failed: {error}"
+            )
+
+            memory_context = None
+
         complete_response = ""
 
         speech_buffer = ""
@@ -1777,7 +3562,8 @@ class VoiceAssistant:
 
             for chunk in (
                 self.provider_manager.stream(
-                    message
+                    message,
+                    memory_context=memory_context,
                 )
             ):
 
@@ -2132,6 +3918,21 @@ class VoiceAssistant:
         except Exception:
 
             pass
+
+        # ==================================================
+        # MCP
+        # ==================================================
+
+        try:
+
+            self.shutdown_mcp()
+
+        except Exception as error:
+
+            print(
+                "[VOICE] MCP shutdown error: "
+                f"{error}"
+            )
 
         print(
             "[VOICE] Voice system fully stopped."

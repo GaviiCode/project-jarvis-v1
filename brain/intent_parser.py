@@ -24,14 +24,20 @@ class IntentParser:
             list_models
             switch_model
 
-        MCP / Spotify:
+        MCP:
             mcp_tool
 
-    The parser keeps deterministic commands separate from
-    normal AI chat.
+        Chat:
+            chat
+
+    Deterministic commands are handled here before normal
+    AI chat.
     """
 
-    def parse(self, message: str) -> Intent:
+    def parse(
+        self,
+        message: str,
+    ) -> Intent:
 
         message = message.strip()
         lower = message.lower()
@@ -47,7 +53,7 @@ class IntentParser:
                 entities={
                     "message": ""
                 },
-                confidence=1.0
+                confidence=1.0,
             )
 
         # ========================================================
@@ -63,23 +69,11 @@ class IntentParser:
             "save this ",
             "store ",
             "store that ",
-            "store this "
+            "store this ",
         )
 
-        if lower.startswith(remember_prefixes):
-
-            return Intent(
-                intent="remember",
-                entities={
-                    "message": message
-                },
-                confidence=1.0
-            )
-
-        if lower in (
-            "remember",
-            "save",
-            "store"
+        if lower.startswith(
+            remember_prefixes
         ):
 
             return Intent(
@@ -87,7 +81,21 @@ class IntentParser:
                 entities={
                     "message": message
                 },
-                confidence=1.0
+                confidence=1.0,
+            )
+
+        if lower in (
+            "remember",
+            "save",
+            "store",
+        ):
+
+            return Intent(
+                intent="remember",
+                entities={
+                    "message": message
+                },
+                confidence=1.0,
             )
 
         # ========================================================
@@ -107,23 +115,11 @@ class IntentParser:
             "delete ",
             "delete my ",
             "delete that ",
-            "delete this "
+            "delete this ",
         )
 
-        if lower.startswith(forget_prefixes):
-
-            return Intent(
-                intent="forget",
-                entities={
-                    "message": message
-                },
-                confidence=1.0
-            )
-
-        if lower in (
-            "forget",
-            "remove",
-            "delete"
+        if lower.startswith(
+            forget_prefixes
         ):
 
             return Intent(
@@ -131,7 +127,21 @@ class IntentParser:
                 entities={
                     "message": message
                 },
-                confidence=1.0
+                confidence=1.0,
+            )
+
+        if lower in (
+            "forget",
+            "remove",
+            "delete",
+        ):
+
+            return Intent(
+                intent="forget",
+                entities={
+                    "message": message
+                },
+                confidence=1.0,
             )
 
         # ========================================================
@@ -182,7 +192,7 @@ class IntentParser:
             "show my memory?",
 
             "show me my memory",
-            "show me my memory?"
+            "show me my memory?",
         )
 
         if lower in memory_summary_phrases:
@@ -192,7 +202,7 @@ class IntentParser:
                 entities={
                     "message": message
                 },
-                confidence=1.0
+                confidence=1.0,
             )
 
         # ========================================================
@@ -204,17 +214,19 @@ class IntentParser:
             "what's my ",
             "whats my ",
             "tell me my ",
-            "do you remember my "
+            "do you remember my ",
         )
 
-        if lower.startswith(recall_prefixes):
+        if lower.startswith(
+            recall_prefixes
+        ):
 
             return Intent(
                 intent="recall",
                 entities={
                     "message": message
                 },
-                confidence=1.0
+                confidence=1.0,
             )
 
         # ========================================================
@@ -234,12 +246,12 @@ class IntentParser:
             "what model are you using",
             "which model are you using",
 
-            "what ai model are you using"
+            "what ai model are you using",
         ):
 
             return Intent(
                 intent="current_model",
-                entities={}
+                entities={},
             )
 
         # ========================================================
@@ -251,23 +263,25 @@ class IntentParser:
             "available models",
             "show models",
             "what models do you have",
-            "what models are available"
+            "what models are available",
         ):
 
             return Intent(
                 intent="list_models",
-                entities={}
+                entities={},
             )
 
         # ========================================================
         # SWITCH MODEL
         # ========================================================
 
-        if lower.startswith((
-            "use model ",
-            "switch model to ",
-            "switch to model "
-        )):
+        if lower.startswith(
+            (
+                "use model ",
+                "switch model to ",
+                "switch to model ",
+            )
+        ):
 
             if lower.startswith(
                 "use model "
@@ -296,17 +310,19 @@ class IntentParser:
                 entities={
                     "model": model_name
                 },
-                confidence=1.0
+                confidence=1.0,
             )
 
         # ========================================================
         # SWITCH PROVIDER
         # ========================================================
 
-        if lower.startswith((
-            "use ",
-            "switch to "
-        )):
+        if lower.startswith(
+            (
+                "use ",
+                "switch to ",
+            )
+        ):
 
             if "gemini" in lower:
 
@@ -315,7 +331,7 @@ class IntentParser:
                     entities={
                         "provider": "gemini"
                     },
-                    confidence=1.0
+                    confidence=1.0,
                 )
 
             if "ollama" in lower:
@@ -325,7 +341,7 @@ class IntentParser:
                     entities={
                         "provider": "ollama"
                     },
-                    confidence=1.0
+                    confidence=1.0,
                 )
 
         # ========================================================
@@ -336,13 +352,13 @@ class IntentParser:
             "current provider",
             "which provider",
             "what provider",
-            "what provider are you using"
+            "what provider are you using",
         ):
 
             return Intent(
                 intent="current_provider",
                 entities={},
-                confidence=1.0
+                confidence=1.0,
             )
 
         # ========================================================
@@ -352,13 +368,13 @@ class IntentParser:
         if lower in (
             "list providers",
             "available providers",
-            "show providers"
+            "show providers",
         ):
 
             return Intent(
                 intent="list_providers",
                 entities={},
-                confidence=1.0
+                confidence=1.0,
             )
 
         # ========================================================
@@ -369,396 +385,27 @@ class IntentParser:
             "enable auto mode",
             "automatic mode",
             "auto provider",
-            "auto switch"
+            "auto switch",
         ):
 
             return Intent(
                 intent="auto_provider",
                 entities={},
-                confidence=1.0
+                confidence=1.0,
             )
 
         # ========================================================
-        # MCP / SPOTIFY
-        #
-        # These are deterministic mappings for the first MCP
-        # integration.
-        #
-        # The actual tool execution is handled later by the
-        # MCP registry/engine.
+        # SPOTIFY
         # ========================================================
 
-        # --------------------------------------------------------
-        # CURRENTLY PLAYING
-        # --------------------------------------------------------
+        spotify_intent = self._parse_spotify(
+            message,
+            lower,
+        )
 
-        if (
-            "spotify" in lower
-            and any(
-                phrase in lower
-                for phrase in (
-                    "what's playing",
-                    "whats playing",
-                    "what is playing",
-                    "currently playing",
-                    "current song",
-                    "what song is playing",
-                    "which song is playing",
-                    "what am i listening to",
-                    "what music is playing"
-                )
-            )
-        ):
+        if spotify_intent is not None:
 
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getNowPlaying",
-                    "arguments": {}
-                },
-                confidence=1.0
-            )
-
-        # Also support the natural version without explicitly
-        # saying Spotify.
-
-        if lower in (
-            "what's playing",
-            "whats playing",
-            "what is playing",
-            "currently playing",
-            "what song is playing",
-            "which song is playing",
-            "what am i listening to",
-            "what music is playing"
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getNowPlaying",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # PAUSE
-        # --------------------------------------------------------
-
-        if (
-            "spotify" in lower
-            and any(
-                phrase in lower
-                for phrase in (
-                    "pause spotify",
-                    "pause the music",
-                    "pause music",
-                    "pause playback"
-                )
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "pausePlayback",
-                    "arguments": {}
-                },
-                confidence=1.0
-            )
-
-        if lower in (
-            "pause spotify",
-            "pause the music",
-            "pause music",
-            "pause playback"
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "pausePlayback",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # RESUME
-        # --------------------------------------------------------
-
-        if (
-            "spotify" in lower
-            and any(
-                phrase in lower
-                for phrase in (
-                    "resume spotify",
-                    "resume the music",
-                    "resume music",
-                    "resume playback",
-                    "continue spotify",
-                    "continue the music"
-                )
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "resumePlayback",
-                    "arguments": {}
-                },
-                confidence=1.0
-            )
-
-        if lower in (
-            "resume music",
-            "resume playback",
-            "continue the music",
-            "continue playing"
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "resumePlayback",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # NEXT TRACK
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "skip this song",
-                "skip the song",
-                "next song",
-                "next track",
-                "skip track",
-                "skip to next",
-                "play next song",
-                "play the next song"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "skipToNext",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # PREVIOUS TRACK
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "previous song",
-                "previous track",
-                "go back a song",
-                "go to previous song",
-                "play previous song",
-                "skip back"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "skipToPrevious",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # QUEUE
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "show my spotify queue",
-                "show spotify queue",
-                "what's in my spotify queue",
-                "whats in my spotify queue",
-                "show my queue",
-                "what's in my queue",
-                "whats in my queue"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getQueue",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # AVAILABLE DEVICES
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "spotify devices",
-                "spotify device",
-                "available spotify devices",
-                "what devices can spotify play on",
-                "show spotify devices"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getAvailableDevices",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # RECENTLY PLAYED
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "recently played on spotify",
-                "what did i recently listen to",
-                "what have i recently listened to",
-                "show recently played",
-                "my recently played songs"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getRecentlyPlayed",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # LIKED SONGS
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "my liked songs",
-                "show my liked songs",
-                "spotify liked songs",
-                "what songs have i liked"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getUsersSavedTracks",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # PLAYLISTS
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "my spotify playlists",
-                "show my spotify playlists",
-                "show my playlists",
-                "what playlists do i have"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getMyPlaylists",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # TOP TRACKS
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "my top spotify songs",
-                "my top spotify tracks",
-                "what are my top spotify songs",
-                "what songs do i listen to the most"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getTopTracks",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
-
-        # --------------------------------------------------------
-        # TOP ARTISTS
-        # --------------------------------------------------------
-
-        if any(
-            phrase in lower
-            for phrase in (
-                "my top spotify artists",
-                "what are my top spotify artists",
-                "which artists do i listen to the most"
-            )
-        ):
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "spotify",
-                    "tool": "getTopArtists",
-                    "arguments": {}
-                },
-                confidence=0.95
-            )
+            return spotify_intent
 
         # ========================================================
         # DEFAULT CHAT
@@ -769,5 +416,561 @@ class IntentParser:
             entities={
                 "message": message
             },
-            confidence=1.0
+            confidence=1.0,
         )
+
+    # ============================================================
+    # SPOTIFY PARSER
+    # ============================================================
+
+    def _spotify_intent(
+        self,
+        tool: str,
+        arguments: dict | None = None,
+        confidence: float = 0.95,
+    ) -> Intent:
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "spotify",
+                "tool": tool,
+                "arguments": arguments or {},
+            },
+            confidence=confidence,
+        )
+
+    @staticmethod
+    def _strip_trailing_on_spotify(
+        query: str,
+    ) -> str:
+        """
+        Remove a trailing "on spotify" from a search/play/queue
+        query, so that e.g.
+
+            "born to shine on spotify"
+
+        becomes:
+
+            "born to shine"
+
+        This is applied AFTER a leading prefix (like "play ") has
+        already been stripped from the original message.
+        """
+
+        if query.lower().endswith(" on spotify"):
+
+            query = query[
+                : -len(" on spotify")
+            ].strip()
+
+        return query
+
+    def _parse_spotify(
+        self,
+        message: str,
+        lower: str,
+    ):
+
+        # ========================================================
+        # CURRENTLY PLAYING
+        # ========================================================
+
+        currently_playing = (
+            "what's playing",
+            "whats playing",
+            "what is playing",
+            "currently playing",
+            "current song",
+            "what song is playing",
+            "which song is playing",
+            "what am i listening to",
+            "what music is playing",
+        )
+
+        if lower in currently_playing:
+
+            return self._spotify_intent(
+                "getNowPlaying",
+                confidence=0.95,
+            )
+
+        # ========================================================
+        # PAUSE
+        # ========================================================
+
+        if lower in (
+            "pause spotify",
+            "pause the music",
+            "pause music",
+            "pause playback",
+            "spotify pause",
+            "pause",
+        ):
+
+            return self._spotify_intent(
+                "pausePlayback"
+            )
+
+        if (
+            "pause spotify" in lower
+            or "pause the music" in lower
+            or "pause playback" in lower
+        ):
+
+            return self._spotify_intent(
+                "pausePlayback"
+            )
+
+        # ========================================================
+        # RESUME
+        # ========================================================
+
+        if lower in (
+            "resume spotify",
+            "resume the music",
+            "resume music",
+            "resume playback",
+            "continue spotify",
+            "continue the music",
+            "continue playing",
+            "resume",
+        ):
+
+            return self._spotify_intent(
+                "resumePlayback"
+            )
+
+        # ========================================================
+        # NEXT
+        # ========================================================
+
+        if lower in (
+            "next",
+            "next song",
+            "next track",
+            "skip",
+            "skip song",
+            "skip this song",
+            "skip the song",
+            "skip track",
+            "skip to next",
+            "play next song",
+            "play the next song",
+        ):
+
+            return self._spotify_intent(
+                "skipToNext"
+            )
+
+        # ========================================================
+        # PREVIOUS
+        # ========================================================
+
+        if lower in (
+            "previous",
+            "previous song",
+            "previous track",
+            "go back a song",
+            "go to previous song",
+            "play previous song",
+            "skip back",
+        ):
+
+            return self._spotify_intent(
+                "skipToPrevious"
+            )
+
+        # ========================================================
+        # SEARCH
+        #
+        # Examples:
+        #
+        # search spotify for arjan dhillon
+        # search spotify for born to shine
+        # find born to shine on spotify
+        # search for arjan dhillon on spotify
+        # ========================================================
+
+        search_prefixes = (
+            "search spotify for ",
+            "search spotify ",
+            "search for ",
+            "find ",
+        )
+
+        for prefix in search_prefixes:
+
+            if lower.startswith(prefix):
+
+                query = message[
+                    len(prefix):
+                ].strip()
+
+                query = self._strip_trailing_on_spotify(
+                    query
+                )
+
+                if query:
+
+                    return self._spotify_intent(
+                        "searchSpotify",
+                        {
+                            "query": query,
+                            "type": "track",
+                            "limit": 10,
+                            "offset": 0,
+                        },
+                    )
+
+        if (
+            " on spotify" in lower
+            and lower.startswith(
+                (
+                    "search ",
+                    "find ",
+                )
+            )
+        ):
+
+            if lower.startswith(
+                "search "
+            ):
+
+                query = message[
+                    len("search "):
+                ]
+
+            else:
+
+                query = message[
+                    len("find "):
+                ]
+
+            query = query[
+                :query.lower().rfind(
+                    " on spotify"
+                )
+            ].strip()
+
+            if query:
+
+                return self._spotify_intent(
+                    "searchSpotify",
+                    {
+                        "query": query,
+                        "type": "track",
+                        "limit": 10,
+                        "offset": 0,
+                    },
+                )
+
+        # ========================================================
+        # PLAY
+        #
+        # These requests search first at the AI/command layer
+        # only when the user supplies a normal song name.
+        #
+        # The actual playMusic call requires a Spotify URI.
+        #
+        # We therefore return a special two-step request.
+        #
+        # Examples:
+        #
+        # play born to shine
+        # play born to shine on spotify
+        # play song born to shine
+        # play the song born to shine on spotify
+        # ========================================================
+
+        play_prefixes = (
+            "play ",
+            "play song ",
+            "play the song ",
+            "play music ",
+            "play the music ",
+        )
+
+        for prefix in play_prefixes:
+
+            if lower.startswith(prefix):
+
+                query = message[
+                    len(prefix):
+                ].strip()
+
+                if not query:
+                    continue
+
+                # Strip a trailing "on spotify" so it doesn't
+                # get treated as part of the search query.
+                query = self._strip_trailing_on_spotify(
+                    query
+                )
+
+                if not query:
+                    continue
+
+                if query.lower() in (
+                    "next",
+                    "previous",
+                    "music",
+                    "the music",
+                    "spotify",
+                ):
+                    continue
+
+                return self._spotify_intent(
+                    "searchSpotify",
+                    {
+                        "query": query,
+                        "type": "track",
+                        "limit": 5,
+                        "offset": 0,
+                        "_jarvis_action": "play_first_result",
+                    },
+                )
+
+        # ========================================================
+        # ADD TO QUEUE
+        # ========================================================
+
+        queue_prefixes = (
+            "add ",
+            "queue ",
+            "add to queue ",
+            "put ",
+        )
+
+        if (
+            "queue" in lower
+            and any(
+                lower.startswith(prefix)
+                for prefix in (
+                    "add ",
+                    "queue ",
+                    "put ",
+                )
+            )
+        ):
+
+            query = lower
+
+            for phrase in (
+                "add to spotify queue ",
+                "add to queue ",
+                "queue ",
+                "add ",
+                "put ",
+            ):
+
+                if lower.startswith(phrase):
+
+                    query = message[
+                        len(phrase):
+                    ].strip()
+
+                    break
+
+            if query.lower().endswith(
+                " to the queue"
+            ):
+
+                query = query[
+                    :-len(" to the queue")
+                ].strip()
+
+            query = self._strip_trailing_on_spotify(
+                query
+            )
+
+            if query:
+
+                return self._spotify_intent(
+                    "searchSpotify",
+                    {
+                        "query": query,
+                        "type": "track",
+                        "limit": 5,
+                        "offset": 0,
+                        "_jarvis_action": "queue_first_result",
+                    },
+                )
+
+        # ========================================================
+        # SET VOLUME
+        # ========================================================
+
+        import re
+
+        volume_match = re.match(
+            r"^(?:set\s+)?(?:spotify\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:percent|%)?$",
+            lower,
+        )
+
+        if volume_match:
+
+            volume = int(
+                volume_match.group(1)
+            )
+
+            if 0 <= volume <= 100:
+
+                return self._spotify_intent(
+                    "setVolume",
+                    {
+                        "volumePercent": volume
+                    },
+                )
+
+        # ========================================================
+        # VOLUME UP
+        # ========================================================
+
+        if lower in (
+            "volume up",
+            "turn the volume up",
+            "increase volume",
+            "increase spotify volume",
+            "make spotify louder",
+            "make the music louder",
+        ):
+
+            return self._spotify_intent(
+                "adjustVolume",
+                {
+                    "adjustment": 10
+                },
+            )
+
+        # ========================================================
+        # VOLUME DOWN
+        # ========================================================
+
+        if lower in (
+            "volume down",
+            "turn the volume down",
+            "decrease volume",
+            "decrease spotify volume",
+            "make spotify quieter",
+            "make the music quieter",
+        ):
+
+            return self._spotify_intent(
+                "adjustVolume",
+                {
+                    "adjustment": -10
+                },
+            )
+
+        # ========================================================
+        # QUEUE
+        # ========================================================
+
+        if lower in (
+            "show my spotify queue",
+            "show spotify queue",
+            "what's in my spotify queue",
+            "whats in my spotify queue",
+            "show my queue",
+            "what's in my queue",
+            "whats in my queue",
+        ):
+
+            return self._spotify_intent(
+                "getQueue"
+            )
+
+        # ========================================================
+        # DEVICES
+        # ========================================================
+
+        if lower in (
+            "spotify devices",
+            "spotify device",
+            "available spotify devices",
+            "what devices can spotify play on",
+            "show spotify devices",
+            "show my spotify devices",
+        ):
+
+            return self._spotify_intent(
+                "getAvailableDevices"
+            )
+
+        # ========================================================
+        # RECENTLY PLAYED
+        # ========================================================
+
+        if lower in (
+            "recently played on spotify",
+            "what did i recently listen to",
+            "what have i recently listened to",
+            "show recently played",
+            "my recently played songs",
+        ):
+
+            return self._spotify_intent(
+                "getRecentlyPlayed"
+            )
+
+        # ========================================================
+        # LIKED SONGS
+        # ========================================================
+
+        if lower in (
+            "my liked songs",
+            "show my liked songs",
+            "spotify liked songs",
+            "what songs have i liked",
+        ):
+
+            return self._spotify_intent(
+                "getUsersSavedTracks"
+            )
+
+        # ========================================================
+        # PLAYLISTS
+        # ========================================================
+
+        if lower in (
+            "my spotify playlists",
+            "show my spotify playlists",
+            "show my playlists",
+            "what playlists do i have",
+        ):
+
+            return self._spotify_intent(
+                "getMyPlaylists"
+            )
+
+        # ========================================================
+        # TOP TRACKS
+        # ========================================================
+
+        if lower in (
+            "my top spotify songs",
+            "my top spotify tracks",
+            "what are my top spotify songs",
+            "what songs do i listen to the most",
+        ):
+
+            return self._spotify_intent(
+                "getTopTracks"
+            )
+
+        # ========================================================
+        # TOP ARTISTS
+        # ========================================================
+
+        if lower in (
+            "my top spotify artists",
+            "what are my top spotify artists",
+            "which artists do i listen to the most",
+        ):
+
+            return self._spotify_intent(
+                "getTopArtists"
+            )
+
+        return None

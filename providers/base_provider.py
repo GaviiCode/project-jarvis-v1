@@ -8,6 +8,19 @@ class BaseProvider(ABC):
     Providers may use completely different APIs internally,
     but JARVIS communicates with all of them through this
     common interface.
+
+    IMPORTANT:
+
+    system_prompt (personality + memory context) is passed
+    SEPARATELY from the user's message wherever the underlying
+    API supports a real system-instruction concept (Gemini's
+    system_instruction, Ollama's "system" role, etc).
+
+    Concatenating everything into one big user-turn string
+    dilutes how much authority the model gives the persona/
+    memory instructions, especially as memory context grows.
+    Each provider decides how best to apply system_prompt using
+    its own API's actual mechanism for it.
     """
 
     # ==================================================
@@ -17,7 +30,8 @@ class BaseProvider(ABC):
     @abstractmethod
     def chat(
         self,
-        message: str
+        message: str,
+        system_prompt: str = None,
     ) -> str:
         pass
 
@@ -28,7 +42,8 @@ class BaseProvider(ABC):
     @abstractmethod
     def stream(
         self,
-        message: str
+        message: str,
+        system_prompt: str = None,
     ):
         """
         Yield JARVIS StreamChunk objects.

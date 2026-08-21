@@ -13,6 +13,7 @@ from core.logger import Logger
 from automation.mcp.manager import (
     MCPManager,
     create_spotify_config,
+    create_gmail_config,
 )
 
 from automation.mcp.tool_registry import (
@@ -31,74 +32,66 @@ class JarvisEngine:
     """
     Central engine of Project JARVIS.
 
-    Input flow:
+    Main flow:
 
-        Microphone
-            ↓
-        AudioNormalizer
-            ↓
-        VoiceActivityDetector
-            ↓
-        SpeechCapture
-            ↓
-        Whisper STT
-            ↓
+        Input
+          ↓
         IntentParser
-            ↓
+          ↓
         CommandRouter
-            ↓
-        ┌──────────────────────────────┐
-        │                              │
-        │ MCP Tool                    │ Normal command
-        │      ↓                       │      ↓
-        │ MCPToolRegistry              │ Memory / Provider / Model
-        │      ↓                       │
-        │ MCPManager                  │
-        │      ↓                       │
-        │ Spotify MCP                 │
-        │      ↓                       │
-        │ Spotify                     │
-        │                              │
-        └──────────────────────────────┘
-                    │
-                    ↓
-              ProviderManager
-                    ↓
-              Gemini / Ollama
+          ↓
+        MCPToolRegistry
+          ↓
+        MCPManager
+          ├── Spotify MCP
+          └── Gmail MCP
+
+
+    Normal chat:
+
+        Input
+          ↓
+        IntentParser
+          ↓
+        CommandRouter
+          ↓
+        Memory context
+          ↓
+        ProviderManager
+          ↓
+        Gemini / Ollama
+
+
+    Spotify multi-step actions:
+
+        "play Brown Munde"
+                ↓
+        searchSpotify
+                ↓
+        extract first track ID
+                ↓
+        spotify:track:<id>
+                ↓
+        playMusic
+
+
+    Queue:
+
+        "add Brown Munde to queue"
+                ↓
+        searchSpotify
+                ↓
+        extract first track ID
+                ↓
+        spotify:track:<id>
+                ↓
+        addToQueue
+
 
     MCP uses a dedicated asyncio event-loop thread.
 
-    MCP lifecycle is owned by one persistent asyncio task.
-
-    IMPORTANT:
-
-    The MCP lifecycle task must remain alive while JARVIS is
-    running. Therefore initialization and lifecycle completion
-    are tracked separately.
-
-    Initialization:
-
-        connect
-            ↓
-        discover tools
-            ↓
-        signal "MCP READY"
-            ↓
-        return from initialize_mcp()
-
-    Runtime:
-
-        lifecycle task remains alive
-
-    Shutdown:
-
-        signal shutdown
-            ↓
-        disconnect
-            ↓
-        lifecycle task finishes
-            ↓
-        stop event loop
+    The MCP lifecycle coroutine remains alive for the entire
+    lifetime of the MCP system and owns all MCP connections.
     """
 
     # ============================================================
@@ -128,24 +121,14 @@ class JarvisEngine:
         self._mcp_loop = None
         self._mcp_thread = None
 
-        # Event used to indicate that the asyncio loop itself
-        # exists and is ready.
         self._mcp_ready = threading.Event()
 
-        # Event used to indicate that MCP servers have connected
-        # and their tools have been discovered.
         self._mcp_initialized = threading.Event()
 
-        # Any initialization exception is stored here so the
-        # synchronous initialize_mcp() method can report it.
         self._mcp_initialization_error = None
 
-        # Persistent lifecycle task.
-        #
-        # This future completes ONLY when MCP is shutting down.
         self._mcp_lifecycle_future: Future | None = None
 
-        # Async event owned by the MCP lifecycle coroutine.
         self._mcp_shutdown_event = None
 
     # ============================================================
@@ -236,20 +219,8 @@ class JarvisEngine:
         """
         Initialize the MCP runtime.
 
-        A dedicated asyncio event loop is created in a background
-        thread.
-
-        A persistent lifecycle coroutine is then started.
-
-        IMPORTANT:
-
-        We DO NOT wait for the lifecycle future itself.
-
-        That future represents the entire MCP lifetime and should
-        only finish when JARVIS shuts down.
-
-        Instead, initialization waits for the separate
-        _mcp_initialized event.
+        Creates a dedicated asyncio event loop in a background
+        thread and starts the persistent MCP lifecycle.
         """
 
         print()
@@ -258,28 +229,27 @@ class JarvisEngine:
         )
 
         # --------------------------------------------------------
-        # Reset MCP state.
+        # Reset state
         # --------------------------------------------------------
 
         self._mcp_ready.clear()
         self._mcp_initialized.clear()
+
         self._mcp_initialization_error = None
         self._mcp_shutdown_event = None
 
         # --------------------------------------------------------
-        # Create MCP manager and registry.
+        # Create manager and registry
         # --------------------------------------------------------
 
         self.mcp_manager = MCPManager()
 
-        self.mcp_registry = (
-            MCPToolRegistry(
-                self.mcp_manager
-            )
+        self.mcp_registry = MCPToolRegistry(
+            self.mcp_manager
         )
 
         # --------------------------------------------------------
-        # Start dedicated MCP event loop thread.
+        # Start event-loop thread
         # --------------------------------------------------------
 
         self._mcp_thread = threading.Thread(
@@ -291,7 +261,7 @@ class JarvisEngine:
         self._mcp_thread.start()
 
         # --------------------------------------------------------
-        # Wait for event loop.
+        # Wait for event loop
         # --------------------------------------------------------
 
         if not self._mcp_ready.wait(
@@ -303,7 +273,7 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Start persistent lifecycle coroutine.
+        # Start lifecycle
         # --------------------------------------------------------
 
         self._mcp_lifecycle_future = (
@@ -314,19 +284,11 @@ class JarvisEngine:
         )
 
         # --------------------------------------------------------
-        # IMPORTANT:
-        #
-        # Do NOT call:
-        #
-        #     self._mcp_lifecycle_future.result()
-        #
-        # because the lifecycle task intentionally stays alive.
-        #
-        # Wait for the separate initialization event instead.
+        # Wait for initialization
         # --------------------------------------------------------
 
         if not self._mcp_initialized.wait(
-            timeout=30
+            timeout=60
         ):
 
             print(
@@ -340,7 +302,7 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Check whether initialization failed.
+        # Check initialization error
         # --------------------------------------------------------
 
         if self._mcp_initialization_error is not None:
@@ -434,26 +396,12 @@ class JarvisEngine:
                 loop.close()
 
     # ============================================================
-    # MCP LIFECYCLE OWNER
+    # MCP LIFECYCLE
     # ============================================================
 
     async def _mcp_lifecycle(self):
         """
-        Own the entire MCP connection lifecycle.
-
-        This coroutine:
-
-            1. Creates the shutdown event.
-            2. Connects MCP servers.
-            3. Discovers their tools.
-            4. Signals initialization completion.
-            5. Remains alive.
-            6. Waits for shutdown.
-            7. Disconnects MCP servers.
-            8. Finishes.
-
-        MCPClient.connect() and MCPClient.disconnect() therefore
-        execute under the same persistent asyncio lifecycle.
+        Own the complete MCP connection lifecycle.
         """
 
         shutdown_event = asyncio.Event()
@@ -467,7 +415,7 @@ class JarvisEngine:
         try:
 
             # ----------------------------------------------------
-            # CONNECT
+            # CONNECT ALL MCP SERVERS
             # ----------------------------------------------------
 
             await self._connect_mcp_servers()
@@ -479,10 +427,7 @@ class JarvisEngine:
             )
 
             # ----------------------------------------------------
-            # Signal that MCP initialization has completed.
-            #
-            # This is the critical difference from the previous
-            # implementation.
+            # Initialization complete
             # ----------------------------------------------------
 
             self._mcp_initialization_error = None
@@ -490,7 +435,7 @@ class JarvisEngine:
             self._mcp_initialized.set()
 
             # ----------------------------------------------------
-            # Keep lifecycle alive.
+            # Remain alive
             # ----------------------------------------------------
 
             await shutdown_event.wait()
@@ -501,9 +446,6 @@ class JarvisEngine:
                 "[MCP] MCP lifecycle task cancelled."
             )
 
-            # If cancellation happened before initialization
-            # completed, make sure initialize_mcp() does not wait
-            # forever.
             if not self._mcp_initialized.is_set():
 
                 self._mcp_initialization_error = (
@@ -518,15 +460,7 @@ class JarvisEngine:
 
         except Exception as error:
 
-            # ----------------------------------------------------
-            # Store initialization/runtime error.
-            # ----------------------------------------------------
-
             self._mcp_initialization_error = error
-
-            # ----------------------------------------------------
-            # Wake initialize_mcp() if it is waiting.
-            # ----------------------------------------------------
 
             self._mcp_initialized.set()
 
@@ -536,13 +470,6 @@ class JarvisEngine:
             )
 
         finally:
-
-            # ----------------------------------------------------
-            # DISCONNECT
-            #
-            # This occurs inside the same lifecycle coroutine that
-            # performed the connection.
-            # ----------------------------------------------------
 
             if connected:
 
@@ -573,13 +500,19 @@ class JarvisEngine:
 
     async def _connect_mcp_servers(self):
         """
-        Connect configured MCP servers and discover their tools.
+        Connect all configured MCP servers and discover tools.
+
+        Currently:
+
+            Spotify
+            Gmail
         """
 
-        # --------------------------------------------------------
-        # Spotify
-        # --------------------------------------------------------
+        # ========================================================
+        # SPOTIFY
+        # ========================================================
 
+        print()
         print(
             "[MCP] Connecting to Spotify..."
         )
@@ -593,27 +526,92 @@ class JarvisEngine:
         )
 
         # --------------------------------------------------------
-        # Discover Spotify tools.
+        # Discover Spotify tools
         # --------------------------------------------------------
 
         print(
             "[MCP] Discovering Spotify tools..."
         )
 
-        tools = await self.mcp_registry.discover_server(
-            "spotify"
+        spotify_tools = (
+            await self.mcp_registry.discover_server(
+                "spotify"
+            )
         )
 
         print(
-            f"[MCP] Registered {len(tools)} Spotify tools."
+            f"[MCP] Registered "
+            f"{len(spotify_tools)} Spotify tools."
         )
 
-        for tool in tools:
+        for tool in spotify_tools:
 
             print(
                 f"[MCP]   - "
                 f"{tool.server_name}.{tool.name}"
             )
+
+        print()
+
+        # ========================================================
+        # GMAIL
+        # ========================================================
+
+        print(
+            "[MCP] Connecting to Gmail..."
+        )
+
+        await self.mcp_manager.connect_server(
+            create_gmail_config()
+        )
+
+        print(
+            "[MCP] Gmail connected."
+        )
+
+        # --------------------------------------------------------
+        # Discover Gmail tools
+        # --------------------------------------------------------
+
+        print(
+            "[MCP] Discovering Gmail tools..."
+        )
+
+        gmail_tools = (
+            await self.mcp_registry.discover_server(
+                "gmail"
+            )
+        )
+
+        print(
+            f"[MCP] Registered "
+            f"{len(gmail_tools)} Gmail tools."
+        )
+
+        for tool in gmail_tools:
+
+            print(
+                f"[MCP]   - "
+                f"{tool.server_name}.{tool.name}"
+            )
+
+        print()
+
+        # ========================================================
+        # SUMMARY
+        # ========================================================
+
+        print(
+            "[MCP] All MCP servers connected."
+        )
+
+        print(
+            "[MCP] Spotify: READY"
+        )
+
+        print(
+            "[MCP] Gmail: READY"
+        )
 
         print()
 
@@ -629,9 +627,6 @@ class JarvisEngine:
     ):
         """
         Execute an MCP tool from synchronous JARVIS code.
-
-        The actual async operation runs on the dedicated MCP
-        event-loop thread.
         """
 
         if self.mcp_registry is None:
@@ -651,7 +646,7 @@ class JarvisEngine:
             arguments = {}
 
         # --------------------------------------------------------
-        # Verify that MCP is still active.
+        # Verify lifecycle
         # --------------------------------------------------------
 
         lifecycle_future = (
@@ -668,7 +663,7 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Execute on MCP event loop.
+        # Execute on MCP event loop
         # --------------------------------------------------------
 
         future = (
@@ -687,11 +682,48 @@ class JarvisEngine:
         )
 
     # ============================================================
-    # MCP RESULT FORMATTER
+    # MCP RESULT TEXT
     # ============================================================
 
     @staticmethod
+    def _extract_text_from_content(
+        content,
+    ) -> str:
+        """
+        Extract text from MCP content items.
+        """
+
+        if not content:
+
+            return ""
+
+        texts = []
+
+        for item in content:
+
+            text = getattr(
+                item,
+                "text",
+                None,
+            )
+
+            if text:
+
+                texts.append(
+                    str(text)
+                )
+
+        return "\n".join(
+            texts
+        )
+
+    # ============================================================
+    # MCP RESULT FORMATTER
+    # ============================================================
+
+    @classmethod
     def format_mcp_result(
+        cls,
         result,
     ) -> str:
         """
@@ -705,44 +737,30 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Error result
+        # Error
         # --------------------------------------------------------
 
         if getattr(
             result,
             "is_error",
-            False
+            False,
         ):
 
             content = getattr(
                 result,
                 "content",
-                None
+                None,
             )
 
-            if content:
+            text = (
+                cls._extract_text_from_content(
+                    content
+                )
+            )
 
-                texts = []
+            if text:
 
-                for item in content:
-
-                    text = getattr(
-                        item,
-                        "text",
-                        None
-                    )
-
-                    if text:
-
-                        texts.append(
-                            str(text)
-                        )
-
-                if texts:
-
-                    return "\n".join(
-                        texts
-                    )
+                return text
 
             return (
                 "The MCP tool returned an error."
@@ -755,32 +773,18 @@ class JarvisEngine:
         content = getattr(
             result,
             "content",
-            None
+            None,
         )
 
-        if content:
+        text = (
+            cls._extract_text_from_content(
+                content
+            )
+        )
 
-            texts = []
+        if text:
 
-            for item in content:
-
-                text = getattr(
-                    item,
-                    "text",
-                    None
-                )
-
-                if text:
-
-                    texts.append(
-                        str(text)
-                    )
-
-            if texts:
-
-                return "\n".join(
-                    texts
-                )
+            return text
 
         # --------------------------------------------------------
         # Structured content
@@ -789,7 +793,7 @@ class JarvisEngine:
         structured = getattr(
             result,
             "structured_content",
-            None
+            None,
         )
 
         if structured:
@@ -800,6 +804,73 @@ class JarvisEngine:
 
         return str(
             result
+        )
+
+    # ============================================================
+    # SPOTIFY SEARCH RESULT
+    # ============================================================
+
+    @staticmethod
+    def _extract_first_spotify_track_id(
+        result,
+    ) -> str | None:
+        """
+        Extract the first Spotify track ID from a search result.
+        """
+
+        text = (
+            JarvisEngine.format_mcp_result(
+                result
+            )
+        )
+
+        if not text:
+
+            return None
+
+        import re
+
+        # --------------------------------------------------------
+        # Preferred format
+        # --------------------------------------------------------
+
+        match = re.search(
+            r"\bID:\s*([A-Za-z0-9]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+
+        if match:
+
+            return match.group(1)
+
+        # --------------------------------------------------------
+        # Spotify URI fallback
+        # --------------------------------------------------------
+
+        uri_match = re.search(
+            r"spotify:track:([A-Za-z0-9]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+
+        if uri_match:
+
+            return uri_match.group(1)
+
+        return None
+
+    # ============================================================
+    # SPOTIFY URI
+    # ============================================================
+
+    @staticmethod
+    def _spotify_track_uri(
+        track_id: str,
+    ) -> str:
+
+        return (
+            f"spotify:track:{track_id}"
         )
 
     # ============================================================
@@ -887,7 +958,7 @@ class JarvisEngine:
         )
 
         # --------------------------------------------------------
-        # SPEECH TO TEXT
+        # STT
         # --------------------------------------------------------
 
         stt = SpeechToText(
@@ -1036,6 +1107,10 @@ class JarvisEngine:
         )
 
         print(
+            "[MCP] Gmail: READY"
+        )
+
+        print(
             "[VOICE] Voice input: READY"
         )
 
@@ -1060,7 +1135,7 @@ class JarvisEngine:
 
         if message is None:
 
-            return
+            return None
 
         message = str(
             message
@@ -1068,7 +1143,7 @@ class JarvisEngine:
 
         if not message:
 
-            return
+            return None
 
         print()
         print(
@@ -1084,7 +1159,7 @@ class JarvisEngine:
         )
 
         # ========================================================
-        # EXIT COMMAND
+        # EXIT
         # ========================================================
 
         if message.lower() in (
@@ -1099,10 +1174,10 @@ class JarvisEngine:
 
             self.running = False
 
-            return
+            return None
 
         # ========================================================
-        # INTENT PARSER
+        # INTENT
         # ========================================================
 
         intent = (
@@ -1116,7 +1191,7 @@ class JarvisEngine:
         )
 
         # ========================================================
-        # COMMAND ROUTER
+        # ROUTER
         # ========================================================
 
         handled, response = (
@@ -1126,33 +1201,35 @@ class JarvisEngine:
         )
 
         # ========================================================
-        # MCP TOOL REQUEST
+        # MCP
         # ========================================================
 
         if (
             handled
             and isinstance(
                 response,
-                dict
+                dict,
             )
             and response.get(
                 "type"
             ) == "mcp_tool_call"
         ):
 
-            return self.handle_mcp_tool_request(
-                response
+            return (
+                self.handle_mcp_tool_request(
+                    response
+                )
             )
 
         # ========================================================
-        # NORMAL COMMAND RESPONSE
+        # NORMAL COMMAND
         # ========================================================
 
         if handled:
 
             print()
             print(
-                f"[JARVIS] {response}"
+                f"JARVIS > {response}"
             )
 
             print()
@@ -1233,6 +1310,12 @@ class JarvisEngine:
     ):
         """
         Execute an MCP request generated by CommandRouter.
+
+        Supports:
+
+            Normal MCP calls
+
+            Spotify multi-step actions
         """
 
         server_name = request.get(
@@ -1245,8 +1328,12 @@ class JarvisEngine:
 
         arguments = request.get(
             "arguments",
-            {}
+            {},
         )
+
+        if arguments is None:
+
+            arguments = {}
 
         print()
         print(
@@ -1265,37 +1352,66 @@ class JarvisEngine:
             f"[MCP] Arguments: {arguments}"
         )
 
+        # ========================================================
+        # VALIDATION
+        # ========================================================
+
+        if not server_name:
+
+            response = (
+                "[MCP] No MCP server was specified."
+            )
+
+            print(
+                f"JARVIS > {response}"
+            )
+
+            return response
+
+        if not tool_name:
+
+            response = (
+                "[MCP] No MCP tool was specified."
+            )
+
+            print(
+                f"JARVIS > {response}"
+            )
+
+            return response
+
+        # ========================================================
+        # SPECIAL JARVIS ACTION
+        # ========================================================
+
+        jarvis_action = arguments.get(
+            "_jarvis_action"
+        )
+
+        # --------------------------------------------------------
+        # Never send JARVIS metadata to MCP
+        # --------------------------------------------------------
+
+        clean_arguments = dict(
+            arguments
+        )
+
+        clean_arguments.pop(
+            "_jarvis_action",
+            None,
+        )
+
+        # ========================================================
+        # EXECUTE TOOL
+        # ========================================================
+
         try:
 
             result = self.execute_mcp_tool(
                 server_name,
                 tool_name,
-                arguments,
+                clean_arguments,
             )
-
-            response = (
-                self.format_mcp_result(
-                    result
-                )
-            )
-
-            print()
-            print(
-                "[MCP] Tool execution successful."
-            )
-
-            print()
-            print(
-                "JARVIS >"
-            )
-
-            print(
-                response
-            )
-
-            print()
-
-            return response
 
         except Exception as error:
 
@@ -1303,8 +1419,6 @@ class JarvisEngine:
             print(
                 f"[MCP ERROR] {error}"
             )
-
-            print()
 
             response = (
                 f"I couldn't execute "
@@ -1319,6 +1433,255 @@ class JarvisEngine:
             print()
 
             return response
+
+        print()
+        print(
+            "[MCP] Tool execution successful."
+        )
+
+        # ========================================================
+        # SPOTIFY MULTI-STEP ACTION
+        # ========================================================
+
+        if (
+            server_name == "spotify"
+            and tool_name == "searchSpotify"
+            and jarvis_action in (
+                "play_first_result",
+                "queue_first_result",
+            )
+        ):
+
+            return (
+                self._handle_spotify_search_action(
+                    result,
+                    jarvis_action,
+                )
+            )
+
+        # ========================================================
+        # NORMAL MCP RESPONSE
+        # ========================================================
+
+        response = (
+            self.format_mcp_result(
+                result
+            )
+        )
+
+        print()
+        print(
+            "JARVIS >"
+        )
+
+        print(
+            response
+        )
+
+        print()
+
+        return response
+
+    # ============================================================
+    # SPOTIFY SEARCH ACTION
+    # ============================================================
+
+    def _handle_spotify_search_action(
+        self,
+        search_result,
+        action: str,
+    ):
+        """
+        Continue a Spotify search into playback/queue.
+        """
+
+        # --------------------------------------------------------
+        # Extract first track ID
+        # --------------------------------------------------------
+
+        track_id = (
+            self._extract_first_spotify_track_id(
+                search_result
+            )
+        )
+
+        if not track_id:
+
+            print()
+            print(
+                "[SPOTIFY] No track ID found in search result."
+            )
+
+            response = (
+                "I couldn't find a matching Spotify track."
+            )
+
+            print(
+                f"JARVIS > {response}"
+            )
+
+            print()
+
+            return response
+
+        # --------------------------------------------------------
+        # Build URI
+        # --------------------------------------------------------
+
+        track_uri = (
+            self._spotify_track_uri(
+                track_id
+            )
+        )
+
+        print()
+        print(
+            "[SPOTIFY] First result selected."
+        )
+
+        print(
+            f"[SPOTIFY] Track ID: {track_id}"
+        )
+
+        print(
+            f"[SPOTIFY] URI: {track_uri}"
+        )
+
+        # ========================================================
+        # PLAY
+        # ========================================================
+
+        if action == "play_first_result":
+
+            next_tool = "playMusic"
+
+            next_arguments = {
+                "uri": track_uri
+            }
+
+            print()
+            print(
+                "[SPOTIFY] Starting playback..."
+            )
+
+        # ========================================================
+        # QUEUE
+        # ========================================================
+
+        elif action == "queue_first_result":
+
+            next_tool = "addToQueue"
+
+            next_arguments = {
+                "uri": track_uri
+            }
+
+            print()
+            print(
+                "[SPOTIFY] Adding track to queue..."
+            )
+
+        else:
+
+            response = (
+                f"Unknown Spotify action: {action}"
+            )
+
+            print(
+                f"JARVIS > {response}"
+            )
+
+            return response
+
+        # ========================================================
+        # EXECUTE SECOND TOOL
+        # ========================================================
+
+        try:
+
+            result = self.execute_mcp_tool(
+                "spotify",
+                next_tool,
+                next_arguments,
+            )
+
+        except Exception as error:
+
+            print()
+            print(
+                f"[SPOTIFY ERROR] {error}"
+            )
+
+            if action == "play_first_result":
+
+                response = (
+                    f"I found the track, but I couldn't "
+                    f"start playback: {error}"
+                )
+
+            else:
+
+                response = (
+                    f"I found the track, but I couldn't "
+                    f"add it to the queue: {error}"
+                )
+
+            print(
+                f"JARVIS > {response}"
+            )
+
+            print()
+
+            return response
+
+        print()
+        print(
+            f"[SPOTIFY] {next_tool} successful."
+        )
+
+        # ========================================================
+        # RESPONSE
+        # ========================================================
+
+        if action == "play_first_result":
+
+            response = (
+                "Playing the first matching track."
+            )
+
+        else:
+
+            response = (
+                "Added the first matching track to your queue."
+            )
+
+        tool_response = (
+            self.format_mcp_result(
+                result
+            )
+        )
+
+        if (
+            tool_response
+            and not tool_response.startswith(
+                "The MCP tool returned"
+            )
+        ):
+
+            response = tool_response
+
+        print()
+        print(
+            "JARVIS >"
+        )
+
+        print(
+            response
+        )
+
+        print()
+
+        return response
 
     # ============================================================
     # VOICE CALLBACK
@@ -1354,7 +1717,7 @@ class JarvisEngine:
             "================================"
         )
 
-        self.process_message(
+        return self.process_message(
             text
         )
 
@@ -1447,15 +1810,12 @@ class JarvisEngine:
 
         Shutdown order:
 
-            1. Signal the persistent lifecycle coroutine.
-            2. Wait for disconnect_all() to finish.
-            3. Wait for the lifecycle task to finish.
-            4. Stop the asyncio event loop.
-            5. Wait for the MCP thread.
+            1. Signal lifecycle coroutine.
+            2. Wait for disconnect.
+            3. Wait for lifecycle completion.
+            4. Stop event loop.
+            5. Wait for thread.
             6. Clear state.
-
-        This keeps MCPClient's AsyncExitStack lifecycle on the
-        same asyncio task that originally entered it.
         """
 
         loop = self._mcp_loop
@@ -1469,7 +1829,7 @@ class JarvisEngine:
         )
 
         # --------------------------------------------------------
-        # Signal lifecycle coroutine.
+        # Signal lifecycle
         # --------------------------------------------------------
 
         shutdown_event = (
@@ -1492,10 +1852,7 @@ class JarvisEngine:
                 )
 
         # --------------------------------------------------------
-        # Wait for lifecycle coroutine.
-        #
-        # The lifecycle coroutine performs disconnect_all()
-        # before completing.
+        # Wait for lifecycle
         # --------------------------------------------------------
 
         lifecycle_future = (
@@ -1518,7 +1875,7 @@ class JarvisEngine:
                 )
 
         # --------------------------------------------------------
-        # Only now stop the event loop.
+        # Stop event loop
         # --------------------------------------------------------
 
         try:
@@ -1535,7 +1892,7 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Wait for MCP thread.
+        # Wait for thread
         # --------------------------------------------------------
 
         thread = self._mcp_thread
@@ -1550,7 +1907,7 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Clear state.
+        # Clear state
         # --------------------------------------------------------
 
         self._mcp_loop = None

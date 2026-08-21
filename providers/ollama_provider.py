@@ -1,68 +1,113 @@
 from providers.base_provider import BaseProvider
 from providers.ollama_client import OllamaClient
-
 from core.streaming.chunk import StreamChunk
 
 
 class OllamaProvider(BaseProvider):
 
+    # ============================================================
+    # INITIALIZATION
+    # ============================================================
+
     def __init__(
         self,
-        model="llama3:latest"
+        model="llama3:latest",
     ):
 
         self.client = OllamaClient(
             model=model
         )
 
-    # ==================================================
-    # Normal Chat
-    # ==================================================
+        print(
+            "[OLLAMA] Provider initialized."
+        )
+
+    # ============================================================
+    # NORMAL CHAT
+    # ============================================================
 
     def chat(
         self,
-        message: str
+        message: str,
+        system_prompt: str = None,
     ) -> str:
+        """
+        Normal Ollama chat.
+
+        OllamaClient already maintains the JARVIS personality
+        and conversation memory through its system message.
+
+        system_prompt is accepted because BaseProvider requires
+        a universal provider interface.
+        """
 
         return self.client.chat(
             message
         )
 
-    # ==================================================
-    # Universal Streaming
-    # ==================================================
+    # ============================================================
+    # UNIVERSAL STREAMING
+    # ============================================================
 
     def stream(
         self,
-        message: str
+        message: str,
+        system_prompt: str = None,
     ):
         """
-        Convert Ollama's native stream into
-        the universal JARVIS StreamChunk format.
+        Convert Ollama's native text stream into JARVIS's
+        universal StreamChunk format.
+
+        OllamaClient.stream() yields raw text chunks.
+
+        IMPORTANT:
+        Do not strip or modify the chunks here.
+        OllamaClient deliberately preserves whitespace.
         """
 
-        for text in self.client.stream(
-            message
-        ):
+        try:
+
+            for text in self.client.stream(
+                message
+            ):
+
+                if text is None:
+                    continue
+
+                # ------------------------------------------------
+                # Preserve raw streamed text.
+                # ------------------------------------------------
+
+                yield StreamChunk(
+                    text=text,
+                    finished=False,
+                    provider=self.get_name(),
+                    model=self.get_model(),
+                )
+
+            # ----------------------------------------------------
+            # Explicit final universal chunk.
+            # ----------------------------------------------------
 
             yield StreamChunk(
-                text=text,
-                finished=False,
+                text="",
+                finished=True,
                 provider=self.get_name(),
-                model=self.get_model()
+                model=self.get_model(),
             )
 
-        # Explicit final chunk
-        yield StreamChunk(
-            text="",
-            finished=True,
-            provider=self.get_name(),
-            model=self.get_model()
-        )
+        except Exception as e:
 
-    # ==================================================
-    # Provider Information
-    # ==================================================
+            print(
+                f"[OLLAMA STREAM ERROR] "
+                f"{e}"
+            )
+
+            raise
+
+    # ============================================================
+    # PROVIDER INFORMATION
+    # ============================================================
 
     def get_name(
         self
@@ -70,9 +115,9 @@ class OllamaProvider(BaseProvider):
 
         return "Ollama"
 
-    # ==================================================
-    # Current Model
-    # ==================================================
+    # ============================================================
+    # CURRENT MODEL
+    # ============================================================
 
     def get_model(
         self
@@ -80,13 +125,13 @@ class OllamaProvider(BaseProvider):
 
         return self.client.model
 
-    # ==================================================
-    # Change Model
-    # ==================================================
+    # ============================================================
+    # CHANGE MODEL
+    # ============================================================
 
     def set_model(
         self,
-        model: str
+        model: str,
     ):
 
         if not model:
@@ -95,16 +140,18 @@ class OllamaProvider(BaseProvider):
                 "Model name cannot be empty."
             )
 
-        self.client.model = model
+        self.client.set_model(
+            model
+        )
 
         print(
             f"[OLLAMA] Model changed to: "
             f"{self.client.model}"
         )
 
-    # ==================================================
-    # Model Discovery
-    # ==================================================
+    # ============================================================
+    # AVAILABLE MODELS
+    # ============================================================
 
     def list_models(
         self
@@ -112,13 +159,13 @@ class OllamaProvider(BaseProvider):
 
         return self.client.list_models()
 
-    # ==================================================
-    # Model Validation
-    # ==================================================
+    # ============================================================
+    # MODEL VALIDATION
+    # ============================================================
 
     def model_exists(
         self,
-        model_name: str
+        model_name: str,
     ) -> bool:
 
         return self.client.model_exists(

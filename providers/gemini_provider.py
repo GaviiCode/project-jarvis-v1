@@ -3,12 +3,36 @@ import re
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 from providers.base_provider import BaseProvider
 from core.streaming.chunk import StreamChunk
 
 
 class GeminiProvider(BaseProvider):
+
+    # ============================================================
+    # THINKING
+    #
+    # Gemini 2.5-generation models (including gemini-flash-latest)
+    # have "thinking" enabled by default. The SDK often runs the
+    # entire thinking pass server-side BEFORE streaming any
+    # visible text back, which makes generate_content_stream look
+    # like it isn't streaming at all - you get one long pause,
+    # then the whole answer arrives close together.
+    #
+    # Setting thinking_budget=0 disables that pass for
+    # flash-family models, so tokens actually stream as they're
+    # generated instead of arriving in one late burst.
+    #
+    # NOTE: thinking_budget is only supported on 2.5 flash-family
+    # models. If you switch to a Pro-family model that requires
+    # thinking, remove/adjust _build_config() below.
+    # ============================================================
+
+    THINKING_CONFIG = types.ThinkingConfig(
+        thinking_budget=0
+    )
 
     def __init__(
         self,
@@ -34,18 +58,51 @@ class GeminiProvider(BaseProvider):
         self.model = model
 
     # ============================================================
+    # CONFIG BUILDER
+    # ============================================================
+
+    def _build_config(
+        self,
+        system_prompt: str = None,
+    ) -> types.GenerateContentConfig:
+        """
+        Build the per-request Gemini config.
+
+        system_prompt (JARVIS personality + memory context) is
+        sent through Gemini's actual system_instruction field
+        here - NOT concatenated into the user message. This is
+        what makes persona/memory instructions authoritative
+        instead of being just more text the model can deprioritize.
+        """
+
+        system_instruction = None
+
+        if system_prompt:
+
+            system_instruction = str(
+                system_prompt
+            ).strip() or None
+
+        return types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            thinking_config=self.THINKING_CONFIG,
+        )
+
+    # ============================================================
     # CHAT
     # ============================================================
 
     def chat(
         self,
-        message: str
+        message: str,
+        system_prompt: str = None,
     ) -> str:
         """
         Normal Gemini request.
 
-        ProviderManager has already applied the JARVIS
-        personality layer before this method is called.
+        system_prompt (personality + memory) is sent as a real
+        Gemini system_instruction. message is the user's actual
+        turn, unmodified.
         """
 
         try:
@@ -59,6 +116,9 @@ class GeminiProvider(BaseProvider):
                 self.client.models.generate_content(
                     model=self.model,
                     contents=message,
+                    config=self._build_config(
+                        system_prompt
+                    ),
                 )
             )
 
@@ -85,17 +145,22 @@ class GeminiProvider(BaseProvider):
 
     def stream(
         self,
-        message: str
+        message: str,
+        system_prompt: str = None,
     ):
         """
         Gemini native streaming -> JARVIS StreamChunk.
 
-        ProviderManager has already applied the JARVIS
-        personality layer.
+        system_prompt (personality + memory) is sent as a real
+        Gemini system_instruction, exactly like chat().
 
         Gemini may return larger chunks, so those chunks are
         divided into smaller pieces while preserving
         whitespace.
+
+        thinking_budget=0 (see THINKING_CONFIG above) is what
+        actually makes this feel like real-time streaming
+        instead of "generate everything, then dump it".
         """
 
         try:
@@ -109,6 +174,9 @@ class GeminiProvider(BaseProvider):
                 self.client.models.generate_content_stream(
                     model=self.model,
                     contents=message,
+                    config=self._build_config(
+                        system_prompt
+                    ),
                 )
             )
 
