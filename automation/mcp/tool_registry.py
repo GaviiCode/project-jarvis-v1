@@ -30,9 +30,7 @@ class RegisteredTool:
         """
         Return the MCP tool input schema.
 
-        The current MCP Python SDK exposes this as
-        `inputSchema` in the protocol but as `input_schema`
-        on the Pydantic Tool model.
+        Supports both modern and older MCP SDK versions.
         """
 
         schema = getattr(
@@ -42,11 +40,11 @@ class RegisteredTool:
         )
 
         if schema is None:
-            # Compatibility with older MCP SDK versions.
+
             schema = getattr(
                 self.tool,
                 "inputSchema",
-                {},
+                None,
             )
 
         return schema or {}
@@ -54,7 +52,12 @@ class RegisteredTool:
 
 class MCPToolRegistry:
     """
-    Central registry for tools exposed by connected MCP servers.
+    Central registry for MCP tools exposed by
+    connected MCP servers.
+
+    The registry belongs to the JarvisEngine MCP
+    lifecycle and is populated after each server
+    connects.
     """
 
     def __init__(
@@ -75,8 +78,13 @@ class MCPToolRegistry:
         server_name: str,
     ) -> list[RegisteredTool]:
         """
-        Discover and register all tools exposed by an MCP server.
+        Discover and register all tools exposed by
+        one MCP server.
         """
+
+        server_name = str(
+            server_name
+        ).strip()
 
         tools = await self.manager.list_tools(
             server_name
@@ -86,6 +94,10 @@ class MCPToolRegistry:
 
         for tool in tools:
 
+            tool_name = str(
+                tool.name
+            ).strip()
+
             registered = RegisteredTool(
                 server_name=server_name,
                 tool=tool,
@@ -93,7 +105,7 @@ class MCPToolRegistry:
 
             key = self._make_key(
                 server_name,
-                tool.name,
+                tool_name,
             )
 
             self._tools[key] = registered
@@ -102,6 +114,12 @@ class MCPToolRegistry:
                 registered
             )
 
+        print(
+            f"[MCP REGISTRY] "
+            f"{server_name}: "
+            f"{len(registered_tools)} tools registered."
+        )
+
         return registered_tools
 
     async def discover_all(
@@ -109,7 +127,7 @@ class MCPToolRegistry:
         server_names: list[str] | None = None,
     ) -> list[RegisteredTool]:
         """
-        Discover tools from multiple connected MCP servers.
+        Discover tools from all specified MCP servers.
         """
 
         if server_names is None:
@@ -142,8 +160,19 @@ class MCPToolRegistry:
         tool_name: str,
     ) -> RegisteredTool:
         """
-        Retrieve a registered tool.
+        Retrieve a registered MCP tool.
+
+        Lookup is normalized so accidental whitespace
+        or casing differences don't break commands.
         """
+
+        server_name = str(
+            server_name
+        ).strip()
+
+        tool_name = str(
+            tool_name
+        ).strip()
 
         key = self._make_key(
             server_name,
@@ -154,14 +183,96 @@ class MCPToolRegistry:
             key
         )
 
-        if tool is None:
+        if tool is not None:
 
-            raise KeyError(
-                f"MCP tool not found: "
-                f"{server_name}.{tool_name}"
+            return tool
+
+        # --------------------------------------------------------
+        # Case-insensitive fallback
+        # --------------------------------------------------------
+
+        normalized_key = (
+            key.lower()
+        )
+
+        for registered_key, registered_tool in (
+            self._tools.items()
+        ):
+
+            if registered_key.lower() == normalized_key:
+
+                return registered_tool
+
+        # --------------------------------------------------------
+        # Diagnostic information
+        # --------------------------------------------------------
+
+        available = sorted(
+            self._tools.keys()
+        )
+
+        print()
+        print(
+            "[MCP REGISTRY] Tool lookup failed:"
+        )
+
+        print(
+            f"[MCP REGISTRY] Requested: {key}"
+        )
+
+        if available:
+
+            print(
+                "[MCP REGISTRY] "
+                "Available tools:"
             )
 
-        return tool
+            for available_tool in available:
+
+                print(
+                    f"[MCP REGISTRY]   - "
+                    f"{available_tool}"
+                )
+
+        else:
+
+            print(
+                "[MCP REGISTRY] "
+                "Registry is empty."
+            )
+
+        print()
+
+        raise KeyError(
+            f"MCP tool not found: "
+            f"{server_name}.{tool_name}"
+        )
+
+    # ============================================================
+    # HAS TOOL
+    # ============================================================
+
+    def has_tool(
+        self,
+        server_name: str,
+        tool_name: str,
+    ) -> bool:
+        """
+        Return True when a tool is registered.
+        """
+
+        try:
+
+            self.get_tool(
+                server_name,
+                tool_name,
+            )
+
+            return True
+
+        except KeyError:
+
+            return False
 
     # ============================================================
     # LIST
@@ -174,8 +285,8 @@ class MCPToolRegistry:
         """
         Return registered tools.
 
-        If server_name is supplied, only tools from that
-        server are returned.
+        If server_name is supplied, only tools belonging
+        to that server are returned.
         """
 
         tools = list(
@@ -184,13 +295,37 @@ class MCPToolRegistry:
 
         if server_name is not None:
 
+            server_name = str(
+                server_name
+            ).strip()
+
             tools = [
                 tool
                 for tool in tools
-                if tool.server_name == server_name
+                if tool.server_name.lower()
+                == server_name.lower()
             ]
 
         return tools
+
+    # ============================================================
+    # LIST NAMES
+    # ============================================================
+
+    def list_tool_names(
+        self,
+        server_name: str | None = None,
+    ) -> list[str]:
+        """
+        Return the names of registered tools.
+        """
+
+        return [
+            tool.name
+            for tool in self.list_tools(
+                server_name
+            )
+        ]
 
     # ============================================================
     # CALL
@@ -206,7 +341,7 @@ class MCPToolRegistry:
         Call a registered MCP tool.
         """
 
-        self.get_tool(
+        registered_tool = self.get_tool(
             server_name,
             tool_name,
         )
@@ -216,8 +351,8 @@ class MCPToolRegistry:
             arguments = {}
 
         return await self.manager.call_tool(
-            server_name,
-            tool_name,
+            registered_tool.server_name,
+            registered_tool.name,
             arguments,
         )
 
@@ -232,6 +367,10 @@ class MCPToolRegistry:
 
         self._tools.clear()
 
+        print(
+            "[MCP REGISTRY] Registry cleared."
+        )
+
     # ============================================================
     # INTERNAL
     # ============================================================
@@ -242,9 +381,10 @@ class MCPToolRegistry:
         tool_name: str,
     ) -> str:
         """
-        Create a unique identifier for an MCP tool.
+        Create a normalized unique identifier.
         """
 
         return (
-            f"{server_name}.{tool_name}"
+            f"{str(server_name).strip()}."
+            f"{str(tool_name).strip()}"
         )

@@ -1,24 +1,40 @@
+from __future__ import annotations
+
 import os
 import tempfile
 import threading
 import wave
 
 import winsound
+
 from piper import PiperVoice
 
 
 class OfflineTTS:
+    """
+    Offline Piper text-to-speech engine.
+
+    Responsibilities:
+
+        Text
+          ↓
+        Piper
+          ↓
+        WAV
+          ↓
+        Windows playback
+    """
 
     def __init__(
         self,
-        model_path=None,
-        length_scale=0.85,
-        volume=1.0,
+        model_path: str | None = None,
+        length_scale: float = 0.85,
+        volume: float = 1.0,
     ):
 
-        # ====================================================
-        # MODEL PATH
-        # ====================================================
+        # ========================================================
+        # MODEL
+        # ========================================================
 
         if model_path is None:
 
@@ -29,20 +45,32 @@ class OfflineTTS:
             )
 
         self.model_path = model_path
-        self.length_scale = length_scale
+
+        self.length_scale = (
+            length_scale
+        )
+
         self.volume = volume
 
-        # ====================================================
-        # PLAYBACK STATE
-        # ====================================================
+        # ========================================================
+        # STATE
+        # ========================================================
 
-        self.playback_lock = threading.Lock()
+        self.playback_lock = (
+            threading.RLock()
+        )
+
+        self.synthesis_lock = (
+            threading.Lock()
+        )
 
         self.playback_active = False
 
-        # ====================================================
-        # VERIFY MODEL
-        # ====================================================
+        self.current_file: str | None = None
+
+        # ========================================================
+        # MODEL CHECK
+        # ========================================================
 
         if not os.path.exists(
             self.model_path
@@ -53,9 +81,9 @@ class OfflineTTS:
                 f"{self.model_path}"
             )
 
-        # ====================================================
-        # LOAD PIPER ONCE
-        # ====================================================
+        # ========================================================
+        # LOAD PIPER
+        # ========================================================
 
         print()
         print(
@@ -71,7 +99,7 @@ class OfflineTTS:
         )
 
         print(
-            f"[TTS] Model: "
+            "[TTS] Model: "
             f"{self.model_path}"
         )
 
@@ -85,16 +113,24 @@ class OfflineTTS:
             f"{self.volume}"
         )
 
-    # ========================================================
+    # ============================================================
     # SYNTHESIZE
-    # ========================================================
+    # ============================================================
 
-    def synthesize(self, text):
+    def synthesize(
+        self,
+        text: str,
+    ) -> str | None:
+        """
+        Convert text into a temporary WAV file.
+        """
 
         if text is None:
             return None
 
-        text = str(text).strip()
+        text = str(
+            text
+        ).strip()
 
         if not text:
             return None
@@ -114,41 +150,49 @@ class OfflineTTS:
 
         try:
 
-            first_chunk = True
+            with self.synthesis_lock:
 
-            with wave.open(
-                output_file,
-                "wb",
-            ) as wav_file:
+                first_chunk = True
 
-                for audio_chunk in (
-                    self.voice.synthesize(text)
-                ):
+                with wave.open(
+                    output_file,
+                    "wb",
+                ) as wav_file:
 
-                    if first_chunk:
-
-                        wav_file.setnchannels(
-                            audio_chunk.sample_channels
+                    for audio_chunk in (
+                        self.voice.synthesize(
+                            text
                         )
+                    ):
 
-                        wav_file.setsampwidth(
-                            audio_chunk.sample_width
+                        if first_chunk:
+
+                            wav_file.setnchannels(
+                                audio_chunk.sample_channels
+                            )
+
+                            wav_file.setsampwidth(
+                                audio_chunk.sample_width
+                            )
+
+                            wav_file.setframerate(
+                                audio_chunk.sample_rate
+                            )
+
+                            first_chunk = False
+
+                        wav_file.writeframes(
+                            audio_chunk.audio_int16_bytes
                         )
-
-                        wav_file.setframerate(
-                            audio_chunk.sample_rate
-                        )
-
-                        first_chunk = False
-
-                    wav_file.writeframes(
-                        audio_chunk.audio_int16_bytes
-                    )
 
             if (
                 first_chunk
-                or not os.path.exists(output_file)
-                or os.path.getsize(output_file) <= 0
+                or not os.path.exists(
+                    output_file
+                )
+                or os.path.getsize(
+                    output_file
+                ) <= 0
             ):
 
                 raise RuntimeError(
@@ -165,11 +209,14 @@ class OfflineTTS:
 
             raise
 
-    # ========================================================
+    # ============================================================
     # PLAY
-    # ========================================================
+    # ============================================================
 
-    def play(self, filename):
+    def play(
+        self,
+        filename: str | None,
+    ) -> None:
 
         if not filename:
             return
@@ -182,6 +229,7 @@ class OfflineTTS:
         with self.playback_lock:
 
             self.playback_active = True
+            self.current_file = filename
 
         print(
             f"[TTS] Playing: {filename}"
@@ -206,12 +254,88 @@ class OfflineTTS:
             with self.playback_lock:
 
                 self.playback_active = False
+                self.current_file = None
 
-    # ========================================================
+    # ============================================================
+    # SPEAK
+    # ============================================================
+
+    def speak(
+        self,
+        text: str,
+    ) -> None:
+        """
+        Synthesize and immediately speak text.
+        """
+
+        if text is None:
+            return
+
+        text = str(
+            text
+        ).strip()
+
+        if not text:
+            return
+
+        filename = None
+
+        try:
+
+            filename = self.synthesize(
+                text
+            )
+
+            if filename:
+
+                self.play(
+                    filename
+                )
+
+        except Exception as error:
+
+            print(
+                "[TTS] Speech error: "
+                f"{error}"
+            )
+
+        finally:
+
+            self.cleanup(
+                filename
+            )
+
+    # ============================================================
+    # SPEAK BACKGROUND
+    # ============================================================
+
+    def speak_background(
+        self,
+        text: str,
+    ) -> threading.Thread | None:
+        """
+        Speak without blocking the caller.
+        """
+
+        if not text:
+            return None
+
+        thread = threading.Thread(
+            target=self.speak,
+            args=(text,),
+            name="JARVIS-TTS",
+            daemon=True,
+        )
+
+        thread.start()
+
+        return thread
+
+    # ============================================================
     # STOP
-    # ========================================================
+    # ============================================================
 
-    def stop(self):
+    def stop(self) -> None:
 
         with self.playback_lock:
 
@@ -227,9 +351,6 @@ class OfflineTTS:
         )
 
         try:
-
-            # Passing None stops the currently
-            # playing winsound audio immediately.
 
             winsound.PlaySound(
                 None,
@@ -249,21 +370,26 @@ class OfflineTTS:
 
                 self.playback_active = False
 
-    # ========================================================
+    # ============================================================
     # IS PLAYING
-    # ========================================================
+    # ============================================================
 
-    def is_playing(self):
+    def is_playing(
+        self,
+    ) -> bool:
 
         with self.playback_lock:
 
             return self.playback_active
 
-    # ========================================================
+    # ============================================================
     # CLEANUP
-    # ========================================================
+    # ============================================================
 
-    def cleanup(self, filename):
+    def cleanup(
+        self,
+        filename: str | None,
+    ) -> None:
 
         if not filename:
             return
@@ -284,8 +410,12 @@ class OfflineTTS:
 
             if (
                 directory
-                and os.path.isdir(directory)
-                and not os.listdir(directory)
+                and os.path.isdir(
+                    directory
+                )
+                and not os.listdir(
+                    directory
+                )
             ):
 
                 os.rmdir(
@@ -299,41 +429,15 @@ class OfflineTTS:
                 f"{error}"
             )
 
-    # ========================================================
-    # SPEAK
-    # ========================================================
+    # ============================================================
+    # INFO
+    # ============================================================
 
-    def speak(self, text):
-
-        filename = None
-
-        try:
-
-            filename = self.synthesize(
-                text
-            )
-
-            if filename:
-
-                self.play(
-                    filename
-                )
-
-        finally:
-
-            self.cleanup(
-                filename
-            )
-
-    # ========================================================
-    # PROVIDER INFO
-    # ========================================================
-
-    def get_name(self):
+    def get_name(self) -> str:
 
         return "offline"
 
-    def get_model(self):
+    def get_model(self) -> str:
 
         return os.path.basename(
             self.model_path
