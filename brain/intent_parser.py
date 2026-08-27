@@ -417,8 +417,7 @@ class IntentParser:
                     confidence=1.0,
                 )
 
-            if "ollama" in lower:
-
+            if "ollama" in lower or "flash" in lower:
                 return Intent(
                     intent="switch_provider",
                     entities={

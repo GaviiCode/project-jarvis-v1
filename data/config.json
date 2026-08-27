@@ -1,6 +1,6 @@
 {
     "provider": {
-        "primary": "gemini",
+        "primary": "ollama",
         "fallback": "ollama",
         "auto_switch": true
     },

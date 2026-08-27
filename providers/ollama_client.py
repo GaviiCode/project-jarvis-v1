@@ -1,7 +1,8 @@
+from __future__ import annotations
+
 import ollama
 
 from memory.conversation import ConversationMemory
-from core.personality import JarvisPersonality
 
 
 class OllamaClient:
@@ -19,9 +20,7 @@ class OllamaClient:
 
         self.memory = ConversationMemory()
 
-        self.system_prompt = (
-            JarvisPersonality.get_system_prompt()
-        )
+        self.system_prompt = ""
 
         print(
             "[OLLAMA] Client initialized."
@@ -31,40 +30,80 @@ class OllamaClient:
             f"[OLLAMA] Model: {self.model}"
         )
 
-        print(
-            "[OLLAMA] JARVIS personality: enabled."
-        )
+    # ============================================================
+    # SYSTEM PROMPT
+    # ============================================================
+
+    def set_system_prompt(
+        self,
+        system_prompt=None,
+    ):
+        """
+        Set the system prompt supplied by ProviderManager.
+        """
+
+        if system_prompt is None:
+
+            self.system_prompt = ""
+
+            return
+
+        self.system_prompt = str(
+            system_prompt
+        ).strip()
 
     # ============================================================
     # BUILD MESSAGES
     # ============================================================
 
-    def _build_messages(self, message):
+    def _build_messages(
+        self,
+        message,
+        system_prompt=None,
+    ):
         """
-        Build a clean Ollama conversation.
+        Build the complete Ollama conversation.
 
-        Personality is sent ONCE as a system message.
+        System instructions are sent as an actual system message.
 
-        Conversation history is kept separately.
+        Conversation history remains separate.
         """
 
-        messages = [
-            {
-                "role": "system",
-                "content": self.system_prompt,
-            }
-        ]
-
-        # --------------------------------------------------------
-        # Existing conversation history
-        # --------------------------------------------------------
-
-        messages.extend(
-            self.memory.get_messages()
+        prompt = (
+            system_prompt
+            if system_prompt is not None
+            else self.system_prompt
         )
 
+        messages = []
+
         # --------------------------------------------------------
-        # Current user message
+        # SYSTEM
+        # --------------------------------------------------------
+
+        if prompt:
+
+            messages.append(
+                {
+                    "role": "system",
+                    "content": prompt,
+                }
+            )
+
+        # --------------------------------------------------------
+        # CONVERSATION HISTORY
+        # --------------------------------------------------------
+
+        history = self.memory.get_messages()
+
+        if history:
+
+            messages.extend(
+                history
+            )
+
+        # --------------------------------------------------------
+        # CURRENT USER MESSAGE
         # --------------------------------------------------------
 
         messages.append(
@@ -80,12 +119,18 @@ class OllamaClient:
     # NORMAL CHAT
     # ============================================================
 
-    def chat(self, message):
+    def chat(
+        self,
+        message,
+        system_prompt=None,
+    ):
 
         if not message:
             return ""
 
-        message = str(message).strip()
+        message = str(
+            message
+        ).strip()
 
         if not message:
             return ""
@@ -95,15 +140,26 @@ class OllamaClient:
         )
 
         # --------------------------------------------------------
-        # Build request
+        # Save system prompt
+        # --------------------------------------------------------
+
+        if system_prompt is not None:
+
+            self.set_system_prompt(
+                system_prompt
+            )
+
+        # --------------------------------------------------------
+        # Build messages
         # --------------------------------------------------------
 
         messages = self._build_messages(
-            message
+            message,
+            system_prompt=system_prompt,
         )
 
         # --------------------------------------------------------
-        # Send request
+        # Request
         # --------------------------------------------------------
 
         response = ollama.chat(
@@ -117,9 +173,14 @@ class OllamaClient:
 
         reply = ""
 
-        if hasattr(response, "message"):
+        if hasattr(
+            response,
+            "message",
+        ):
 
-            message_object = response.message
+            message_object = (
+                response.message
+            )
 
             if hasattr(
                 message_object,
@@ -131,7 +192,10 @@ class OllamaClient:
                     or ""
                 )
 
-        elif isinstance(response, dict):
+        elif isinstance(
+            response,
+            dict,
+        ):
 
             message_data = response.get(
                 "message",
@@ -151,10 +215,12 @@ class OllamaClient:
                     or ""
                 )
 
-        reply = str(reply).strip()
+        reply = str(
+            reply
+        ).strip()
 
         # --------------------------------------------------------
-        # Store conversation
+        # Memory
         # --------------------------------------------------------
 
         self.memory.add_user_message(
@@ -173,12 +239,27 @@ class OllamaClient:
     # STREAMING
     # ============================================================
 
-    def stream(self, message):
+    def stream(
+        self,
+        message,
+        system_prompt=None,
+    ):
+        """
+        Native Ollama streaming.
+
+        Raw text chunks are yielded immediately.
+
+        No stripping.
+        No buffering.
+        No artificial whitespace.
+        """
 
         if not message:
             return
 
-        message = str(message).strip()
+        message = str(
+            message
+        ).strip()
 
         if not message:
             return
@@ -188,15 +269,26 @@ class OllamaClient:
         )
 
         # --------------------------------------------------------
-        # Build clean conversation
+        # Save system prompt
+        # --------------------------------------------------------
+
+        if system_prompt is not None:
+
+            self.set_system_prompt(
+                system_prompt
+            )
+
+        # --------------------------------------------------------
+        # Build messages BEFORE modifying memory
         # --------------------------------------------------------
 
         messages = self._build_messages(
-            message
+            message,
+            system_prompt=system_prompt,
         )
 
         # --------------------------------------------------------
-        # Store user message BEFORE generation
+        # Save user message
         # --------------------------------------------------------
 
         self.memory.add_user_message(
@@ -206,7 +298,7 @@ class OllamaClient:
         full_response = ""
 
         # --------------------------------------------------------
-        # Native Ollama streaming
+        # Native streaming
         # --------------------------------------------------------
 
         response_stream = ollama.chat(
@@ -216,23 +308,25 @@ class OllamaClient:
         )
 
         # --------------------------------------------------------
-        # Stream chunks immediately
+        # Process chunks
         # --------------------------------------------------------
 
         for chunk in response_stream:
 
             content = ""
 
-            # ----------------------------------------------------
-            # SDK object
-            # ----------------------------------------------------
+            # ====================================================
+            # Ollama SDK response object
+            # ====================================================
 
             if hasattr(
                 chunk,
                 "message",
             ):
 
-                message_object = chunk.message
+                message_object = (
+                    chunk.message
+                )
 
                 if hasattr(
                     message_object,
@@ -244,9 +338,9 @@ class OllamaClient:
                         or ""
                     )
 
-            # ----------------------------------------------------
-            # Dictionary compatibility
-            # ----------------------------------------------------
+            # ====================================================
+            # Dictionary response
+            # ====================================================
 
             elif isinstance(
                 chunk,
@@ -271,11 +365,15 @@ class OllamaClient:
                         or ""
                     )
 
+            # ----------------------------------------------------
+            # Ignore empty chunks
+            # ----------------------------------------------------
+
             if not content:
                 continue
 
             # ----------------------------------------------------
-            # DO NOT STRIP STREAM CHUNKS
+            # Preserve EXACT Ollama text
             # ----------------------------------------------------
 
             full_response += content
@@ -300,7 +398,10 @@ class OllamaClient:
     # MODEL
     # ============================================================
 
-    def set_model(self, model):
+    def set_model(
+        self,
+        model,
+    ):
 
         if not model:
 
@@ -308,7 +409,9 @@ class OllamaClient:
                 "Model name cannot be empty."
             )
 
-        self.model = str(model).strip()
+        self.model = str(
+            model
+        ).strip()
 
         print(
             f"[OLLAMA] Model changed to: "
@@ -378,17 +481,22 @@ class OllamaClient:
 
                 if name:
 
-                    models.append(name)
+                    models.append(
+                        name
+                    )
 
             return list(
-                dict.fromkeys(models)
+                dict.fromkeys(
+                    models
+                )
             )
 
         except Exception as error:
 
             print(
                 f"[OLLAMA ERROR] "
-                f"Model discovery failed: {error}"
+                f"Model discovery failed: "
+                f"{error}"
             )
 
             return []
@@ -397,10 +505,12 @@ class OllamaClient:
     # MODEL VALIDATION
     # ============================================================
 
-    def model_exists(self, model_name):
+    def model_exists(
+        self,
+        model_name,
+    ):
 
         if not model_name:
-
             return False
 
         return (
@@ -409,7 +519,7 @@ class OllamaClient:
         )
 
     # ============================================================
-    # PERSONALITY
+    # PERSONALITY PROMPT
     # ============================================================
 
     def get_personality_prompt(self):

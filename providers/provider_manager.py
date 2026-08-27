@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from core.config import Config
 from core.personality import JarvisPersonality
 
@@ -11,89 +13,26 @@ class ProviderManager:
     Central AI provider manager for JARVIS.
 
     Responsibilities:
-        - Load Gemini and Ollama
-        - Manage primary/fallback providers
+        - Manage Gemini and Ollama
+        - Primary/fallback providers
         - Manual provider switching
-        - Automatic provider fallback
+        - Automatic fallback
         - Automatic mode
         - Normal chat
         - Universal streaming
-        - JARVIS personality
-        - Optional memory context
+        - Personality
+        - Memory context
         - Provider status
         - Model management
 
-    Architecture:
+    Important:
+        ProviderManager does NOT own conversation memory.
 
-        JARVIS
-           |
-           v
-        ProviderManager
-           |
-           +------ Gemini
-           |
-           +------ Ollama
+        Conversation memory is handled by the individual
+        provider/client architecture.
 
-    Memory / personality architecture:
-
-        User Message
-             |
-             v
-        CommandRouter
-             |
-             v
-        MemoryCommands
-             |
-             v
-        MemoryContextBuilder
-             |
-             v
-        ProviderManager
-             |
-             +---- build_system_prompt()
-             |         |
-             |         +---- Personality (JarvisPersonality.get_system_prompt())
-             |         |
-             |         +---- Memory Context
-             |
-             +---- system_prompt  ---\\
-             |                        v
-             +---- message (unmodified) --> Gemini / Ollama
-
-    IMPORTANT:
-
-        Personality and memory context are sent as a SEPARATE
-        system_prompt, not concatenated into the user's message.
-        Each provider applies system_prompt using its own API's
-        real mechanism for it (Gemini's system_instruction,
-        Ollama's system role / fallback prefix) - see
-        providers/base_provider.py for details.
-
-        This matters: concatenating everything into one big user
-        turn measurably weakens how much the model treats
-        persona/memory instructions as authoritative, especially
-        as memory context grows. It was also silently BROKEN
-        entirely for a while - JarvisPersonality.build_prompt()
-        was updated to just return the bare message (correctly,
-        per its own docstring), but this class hadn't been
-        updated to stop relying on it, so persona instructions
-        were dropped from every request until this rewrite.
-
-    IMPORTANT:
-
-        ProviderManager does NOT own memory.
-
-        It only receives optional memory_context and folds that
-        into the system prompt alongside personality.
-
-    IMPORTANT:
-
-        Streaming is never buffered by this class.
-
-        Provider.stream()
-            -> chunk
-            -> ProviderManager
-            -> caller
+        ProviderManager only constructs the system prompt and
+        passes it separately to the provider.
     """
 
     # ============================================================
@@ -106,7 +45,7 @@ class ProviderManager:
         print("[PROVIDER] Initializing ProviderManager...")
 
         # --------------------------------------------------------
-        # CONFIGURATION
+        # CONFIG
         # --------------------------------------------------------
 
         self.config = Config()
@@ -129,14 +68,22 @@ class ProviderManager:
         self.primary_name = self._get_config(
             "provider",
             "primary",
-            "gemini"
+            "gemini",
         )
 
         self.fallback_name = self._get_config(
             "provider",
             "fallback",
-            "ollama"
+            "ollama",
         )
+
+        self.primary_name = str(
+            self.primary_name
+        ).strip().lower()
+
+        self.fallback_name = str(
+            self.fallback_name
+        ).strip().lower()
 
         # --------------------------------------------------------
         # PROVIDERS
@@ -149,7 +96,7 @@ class ProviderManager:
                 model=self._get_config(
                     "gemini",
                     "model",
-                    "gemini-flash-latest"
+                    "gemini-flash-latest",
                 )
             ),
 
@@ -157,13 +104,13 @@ class ProviderManager:
                 model=self._get_config(
                     "ollama",
                     "model",
-                    "llama3:latest"
+                    "llama3:latest",
                 )
             ),
         }
 
         # --------------------------------------------------------
-        # VALIDATION
+        # VALIDATE CONFIGURATION
         # --------------------------------------------------------
 
         self._validate_provider_configuration()
@@ -191,8 +138,8 @@ class ProviderManager:
         # --------------------------------------------------------
         # MODE
         #
-        # False -> automatic mode
-        # True  -> manual mode
+        # False = automatic
+        # True  = manual
         # --------------------------------------------------------
 
         self.manual_mode = False
@@ -206,7 +153,7 @@ class ProviderManager:
         )
 
         # --------------------------------------------------------
-        # STARTUP INFORMATION
+        # STATUS
         # --------------------------------------------------------
 
         self._print_startup_status()
@@ -225,7 +172,7 @@ class ProviderManager:
         self,
         section,
         key,
-        default=None
+        default=None,
     ):
         """
         Safely retrieve a configuration value.
@@ -235,11 +182,10 @@ class ProviderManager:
 
             value = self.config.get(
                 section,
-                key
+                key,
             )
 
             if value is not None:
-
                 return value
 
         except Exception as error:
@@ -254,9 +200,6 @@ class ProviderManager:
     # ------------------------------------------------------------
 
     def _validate_provider_configuration(self):
-        """
-        Validate primary and fallback provider names.
-        """
 
         if self.primary_name not in self.providers:
 
@@ -321,26 +264,18 @@ class ProviderManager:
         return self.personality.get_system_prompt()
 
     # ============================================================
-    # SYSTEM PROMPT CONSTRUCTION
+    # SYSTEM PROMPT
     # ============================================================
 
     def build_system_prompt(
         self,
-        memory_context=None
+        memory_context=None,
     ):
         """
-        Build the SYSTEM instruction sent alongside (not mixed
-        into) the user's message.
+        Build the system instruction.
 
-        Structure:
-
-            JARVIS Personality (JarvisPersonality.get_system_prompt())
-                    +
-            Optional Memory Context
-
-        This is passed to providers as `system_prompt`, separate
-        from the actual user message. See base_provider.py for
-        why that separation matters.
+        Personality and memory are kept separate from the
+        user's actual message.
         """
 
         system_prompt = (
@@ -348,7 +283,7 @@ class ProviderManager:
         )
 
         # --------------------------------------------------------
-        # MEMORY
+        # MEMORY CONTEXT
         # --------------------------------------------------------
 
         if memory_context:
@@ -377,13 +312,13 @@ class ProviderManager:
                     "Use the stored information as background "
                     "knowledge when relevant.\n\n"
 
-                    "Do not blindly list all stored information.\n\n"
+                    "Do not blindly list stored information.\n\n"
 
                     "Do not mention the internal memory system "
                     "or memory context to the user.\n\n"
 
-                    "Only use memories relevant to the user's "
-                    "current request.\n\n"
+                    "Only use memories relevant to the current "
+                    "request.\n\n"
 
                     "Answer naturally as JARVIS.\n"
                 )
@@ -423,7 +358,6 @@ class ProviderManager:
     def get_mode(self):
 
         if self.manual_mode:
-
             return "manual"
 
         return "auto"
@@ -434,16 +368,12 @@ class ProviderManager:
 
     def set_provider(
         self,
-        provider_name
+        provider_name,
     ):
         """
         Manually select a provider.
 
         Manual mode disables automatic fallback.
-
-        Example:
-
-            set_provider("ollama")
         """
 
         if provider_name is None:
@@ -492,9 +422,6 @@ class ProviderManager:
     # ============================================================
 
     def enable_auto_mode(self):
-        """
-        Enable automatic primary/fallback mode.
-        """
 
         self.manual_mode = False
 
@@ -521,7 +448,7 @@ class ProviderManager:
         return self.active_provider
 
     # ============================================================
-    # INTERNAL PROVIDER SWITCHING
+    # INTERNAL SWITCHING
     # ============================================================
 
     def switch_to_primary(self):
@@ -565,21 +492,10 @@ class ProviderManager:
     def chat(
         self,
         message,
-        memory_context=None
+        memory_context=None,
     ):
         """
-        Execute a normal non-streaming request.
-
-        Parameters:
-
-            message:
-                The user's actual message. Sent UNMODIFIED to
-                the provider.
-
-            memory_context:
-                Optional context generated by the memory system.
-                Folded into the system prompt alongside
-                personality - never into the message itself.
+        Execute a normal request.
         """
 
         if message is None:
@@ -593,15 +509,16 @@ class ProviderManager:
         ).strip()
 
         if not message:
-
             return ""
 
         # --------------------------------------------------------
-        # BUILD SYSTEM PROMPT
+        # SYSTEM PROMPT
         # --------------------------------------------------------
 
-        system_prompt = self.build_system_prompt(
-            memory_context=memory_context
+        system_prompt = (
+            self.build_system_prompt(
+                memory_context=memory_context
+            )
         )
 
         # ========================================================
@@ -696,14 +613,12 @@ class ProviderManager:
     def stream(
         self,
         message,
-        memory_context=None
+        memory_context=None,
     ):
         """
         Universal streaming interface.
 
-        No response buffering occurs here.
-
-        Each provider chunk is yielded immediately.
+        Provider chunks are forwarded immediately.
         """
 
         if message is None:
@@ -717,15 +632,16 @@ class ProviderManager:
         ).strip()
 
         if not message:
-
             return
 
         # --------------------------------------------------------
-        # BUILD SYSTEM PROMPT ONCE
+        # SYSTEM PROMPT
         # --------------------------------------------------------
 
-        system_prompt = self.build_system_prompt(
-            memory_context=memory_context
+        system_prompt = (
+            self.build_system_prompt(
+                memory_context=memory_context
+            )
         )
 
         # ========================================================
@@ -770,7 +686,7 @@ class ProviderManager:
         )
 
         # ========================================================
-        # PRIMARY STREAM
+        # PRIMARY
         # ========================================================
 
         try:
@@ -780,8 +696,6 @@ class ProviderManager:
                 system_prompt=system_prompt,
             ):
 
-                # IMPORTANT:
-                # Forward immediately.
                 yield chunk
 
             return
@@ -796,7 +710,7 @@ class ProviderManager:
             )
 
         # ========================================================
-        # FALLBACK STREAM
+        # FALLBACK
         # ========================================================
 
         self.switch_to_fallback()
@@ -818,8 +732,6 @@ class ProviderManager:
                 system_prompt=system_prompt,
             ):
 
-                # IMPORTANT:
-                # Forward fallback chunks immediately.
                 yield chunk
 
             return
@@ -838,13 +750,10 @@ class ProviderManager:
             ) from fallback_error
 
     # ============================================================
-    # PROVIDER STATUS
+    # STATUS
     # ============================================================
 
     def get_status(self):
-        """
-        Return complete provider status.
-        """
 
         return {
             "provider":
@@ -888,11 +797,8 @@ class ProviderManager:
     def set_model(
         self,
         provider_name,
-        model_name
+        model_name,
     ):
-        """
-        Change the model used by a provider.
-        """
 
         if not provider_name:
 
@@ -943,16 +849,10 @@ class ProviderManager:
 
     def list_models(
         self,
-        provider_name=None
+        provider_name=None,
     ):
         """
-        List models.
-
-        If provider_name is provided:
-            return models for that provider.
-
-        Otherwise:
-            return models for every provider.
+        List models for one provider or all providers.
         """
 
         if provider_name is not None:
@@ -1002,14 +902,10 @@ class ProviderManager:
     def model_exists(
         self,
         provider_name,
-        model_name
+        model_name,
     ):
-        """
-        Check whether a model exists for a provider.
-        """
 
         if provider_name is None:
-
             return False
 
         provider_name = str(
@@ -1017,11 +913,9 @@ class ProviderManager:
         ).strip().lower()
 
         if provider_name not in self.providers:
-
             return False
 
         if not model_name:
-
             return False
 
         return self.providers[
