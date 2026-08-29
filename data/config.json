@@ -1,20 +1,24 @@
 {
     "provider": {
-        "primary": "ollama",
+        "primary": "groq",
         "fallback": "ollama",
         "auto_switch": true
     },
 
-    "gemini": {
-        "model": "gemini-flash-latest"
+    "groq": {
+        "model": "openai/gpt-oss-20b"
     },
 
     "ollama": {
         "model": "llama3:latest"
     },
 
+    "gemini": {
+        "model": "gemini-flash-latest"
+    },
+
     "assistant": {
         "name": "JARVIS",
-        "wake_phrase": "jarvis wake up"
+        "wake_phrase": "jarvis"
     }
 }

@@ -1,11 +1,21 @@
 from __future__ import annotations
 
+import time
+
 import ollama
 
 from memory.conversation import ConversationMemory
 
 
 class OllamaClient:
+
+    # ============================================================
+    # CONFIGURATION
+    # ============================================================
+
+    # Keep the model loaded after warm-up / normal requests.
+    # This prevents another cold start after a short idle period.
+    DEFAULT_KEEP_ALIVE = "30m"
 
     # ============================================================
     # INITIALIZATION
@@ -38,9 +48,6 @@ class OllamaClient:
         self,
         system_prompt=None,
     ):
-        """
-        Set the system prompt supplied by ProviderManager.
-        """
 
         if system_prompt is None:
 
@@ -61,13 +68,6 @@ class OllamaClient:
         message,
         system_prompt=None,
     ):
-        """
-        Build the complete Ollama conversation.
-
-        System instructions are sent as an actual system message.
-
-        Conversation history remains separate.
-        """
 
         prompt = (
             system_prompt
@@ -116,6 +116,209 @@ class OllamaClient:
         return messages
 
     # ============================================================
+    # WARM-UP
+    # ============================================================
+
+    def warm_up(
+        self,
+        keep_alive=None,
+    ) -> bool:
+        """
+        Fully load the configured Ollama model before JARVIS
+        becomes available for normal interaction.
+
+        IMPORTANT:
+
+        This method intentionally does NOT touch ConversationMemory.
+
+        The purpose is only to force Ollama to load the model and
+        generate at least one token.
+
+        Returns:
+            True  -> model successfully warmed
+            False -> warm-up failed
+        """
+
+        if not self.model:
+
+            print(
+                "[OLLAMA] Warm-up failed: "
+                "no model configured."
+            )
+
+            return False
+
+        if keep_alive is None:
+
+            keep_alive = self.DEFAULT_KEEP_ALIVE
+
+        print()
+        print(
+            "[OLLAMA] ================================="
+        )
+        print(
+            "[OLLAMA] Starting model warm-up..."
+        )
+        print(
+            f"[OLLAMA] Model: {self.model}"
+        )
+        print(
+            f"[OLLAMA] Keep alive: {keep_alive}"
+        )
+        print(
+            "[OLLAMA] ================================="
+        )
+
+        start_time = time.perf_counter()
+
+        try:
+
+            # ----------------------------------------------------
+            # Verify the model exists first.
+            # ----------------------------------------------------
+
+            if not self.model_exists(self.model):
+
+                print(
+                    "[OLLAMA] Model is not installed:"
+                    f" {self.model}"
+                )
+
+                return False
+
+            print(
+                "[OLLAMA] Model found."
+            )
+
+            print(
+                "[OLLAMA] Loading model into memory..."
+            )
+
+            # ----------------------------------------------------
+            # Minimal inference.
+            #
+            # num_predict=1 forces Ollama to actually perform
+            # inference instead of merely checking availability.
+            #
+            # keep_alive prevents immediate unloading.
+            # ----------------------------------------------------
+
+            response = ollama.chat(
+                model=self.model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": "Reply with OK.",
+                    }
+                ],
+                options={
+                    "num_predict": 1,
+                },
+                keep_alive=keep_alive,
+            )
+
+            # ----------------------------------------------------
+            # Verify Ollama actually returned a response.
+            # ----------------------------------------------------
+
+            content = ""
+
+            if hasattr(
+                response,
+                "message",
+            ):
+
+                message_object = (
+                    response.message
+                )
+
+                if hasattr(
+                    message_object,
+                    "content",
+                ):
+
+                    content = (
+                        message_object.content
+                        or ""
+                    )
+
+            elif isinstance(
+                response,
+                dict,
+            ):
+
+                message_data = response.get(
+                    "message",
+                    {},
+                )
+
+                if isinstance(
+                    message_data,
+                    dict,
+                ):
+
+                    content = (
+                        message_data.get(
+                            "content",
+                            "",
+                        )
+                        or ""
+                    )
+
+            elapsed = (
+                time.perf_counter()
+                - start_time
+            )
+
+            if not content:
+
+                print(
+                    "[OLLAMA] Warm-up returned "
+                    "no generated content."
+                )
+
+                return False
+
+            print(
+                "[OLLAMA] Model warm-up complete."
+            )
+
+            print(
+                f"[OLLAMA] Warm-up time: "
+                f"{elapsed:.2f}s"
+            )
+
+            print(
+                f"[OLLAMA] {self.model} is READY."
+            )
+
+            print()
+
+            return True
+
+        except Exception as error:
+
+            elapsed = (
+                time.perf_counter()
+                - start_time
+            )
+
+            print(
+                "[OLLAMA] Warm-up FAILED."
+            )
+
+            print(
+                f"[OLLAMA] Time before failure: "
+                f"{elapsed:.2f}s"
+            )
+
+            print(
+                f"[OLLAMA ERROR] {error}"
+            )
+
+            return False
+
+    # ============================================================
     # NORMAL CHAT
     # ============================================================
 
@@ -139,37 +342,22 @@ class OllamaClient:
             f"[OLLAMA] Chat -> {self.model}"
         )
 
-        # --------------------------------------------------------
-        # Save system prompt
-        # --------------------------------------------------------
-
         if system_prompt is not None:
 
             self.set_system_prompt(
                 system_prompt
             )
 
-        # --------------------------------------------------------
-        # Build messages
-        # --------------------------------------------------------
-
         messages = self._build_messages(
             message,
             system_prompt=system_prompt,
         )
 
-        # --------------------------------------------------------
-        # Request
-        # --------------------------------------------------------
-
         response = ollama.chat(
             model=self.model,
             messages=messages,
+            keep_alive=self.DEFAULT_KEEP_ALIVE,
         )
-
-        # --------------------------------------------------------
-        # Extract response
-        # --------------------------------------------------------
 
         reply = ""
 
@@ -219,10 +407,6 @@ class OllamaClient:
             reply
         ).strip()
 
-        # --------------------------------------------------------
-        # Memory
-        # --------------------------------------------------------
-
         self.memory.add_user_message(
             message
         )
@@ -248,10 +432,6 @@ class OllamaClient:
         Native Ollama streaming.
 
         Raw text chunks are yielded immediately.
-
-        No stripping.
-        No buffering.
-        No artificial whitespace.
         """
 
         if not message:
@@ -268,28 +448,16 @@ class OllamaClient:
             f"[OLLAMA] Streaming -> {self.model}"
         )
 
-        # --------------------------------------------------------
-        # Save system prompt
-        # --------------------------------------------------------
-
         if system_prompt is not None:
 
             self.set_system_prompt(
                 system_prompt
             )
 
-        # --------------------------------------------------------
-        # Build messages BEFORE modifying memory
-        # --------------------------------------------------------
-
         messages = self._build_messages(
             message,
             system_prompt=system_prompt,
         )
-
-        # --------------------------------------------------------
-        # Save user message
-        # --------------------------------------------------------
 
         self.memory.add_user_message(
             message
@@ -297,27 +465,16 @@ class OllamaClient:
 
         full_response = ""
 
-        # --------------------------------------------------------
-        # Native streaming
-        # --------------------------------------------------------
-
         response_stream = ollama.chat(
             model=self.model,
             messages=messages,
             stream=True,
+            keep_alive=self.DEFAULT_KEEP_ALIVE,
         )
-
-        # --------------------------------------------------------
-        # Process chunks
-        # --------------------------------------------------------
 
         for chunk in response_stream:
 
             content = ""
-
-            # ====================================================
-            # Ollama SDK response object
-            # ====================================================
 
             if hasattr(
                 chunk,
@@ -337,10 +494,6 @@ class OllamaClient:
                         message_object.content
                         or ""
                     )
-
-            # ====================================================
-            # Dictionary response
-            # ====================================================
 
             elif isinstance(
                 chunk,
@@ -365,24 +518,12 @@ class OllamaClient:
                         or ""
                     )
 
-            # ----------------------------------------------------
-            # Ignore empty chunks
-            # ----------------------------------------------------
-
             if not content:
                 continue
-
-            # ----------------------------------------------------
-            # Preserve EXACT Ollama text
-            # ----------------------------------------------------
 
             full_response += content
 
             yield content
-
-        # --------------------------------------------------------
-        # Save final response
-        # --------------------------------------------------------
 
         if full_response:
 

@@ -25,6 +25,26 @@ class OllamaProvider(BaseProvider):
         )
 
     # ============================================================
+    # WARM-UP
+    # ============================================================
+
+    def warm_up(
+        self,
+    ) -> bool:
+        """
+        Warm the configured Ollama model.
+
+        Delegates to OllamaClient so that the provider layer
+        remains responsible for provider-specific behavior.
+        """
+
+        print(
+            "[OLLAMA] Provider warm-up requested."
+        )
+
+        return self.client.warm_up()
+
+    # ============================================================
     # NORMAL CHAT
     # ============================================================
 
@@ -33,12 +53,6 @@ class OllamaProvider(BaseProvider):
         message: str,
         system_prompt: str = None,
     ) -> str:
-        """
-        Normal Ollama chat.
-
-        The system prompt comes from ProviderManager and is passed
-        directly to OllamaClient.
-        """
 
         return self.client.chat(
             message,
@@ -71,10 +85,6 @@ class OllamaProvider(BaseProvider):
                     provider=self.get_name(),
                     model=self.get_model(),
                 )
-
-            # ----------------------------------------------------
-            # Final chunk
-            # ----------------------------------------------------
 
             yield StreamChunk(
                 text="",

@@ -24,6 +24,9 @@ class IntentParser:
             switch_provider
             auto_provider
 
+        Provider aliases
+            MARS -> Groq
+
         Model
             current_model
             list_models
@@ -63,9 +66,33 @@ class IntentParser:
 
         Chat
             everything else
-
-    Deterministic commands are handled before normal AI chat.
     """
+
+    # ============================================================
+    # PROVIDER ALIASES
+    # ============================================================
+
+    # Voice-friendly names for providers.
+    #
+    # MARS -> Groq
+    #
+    # This means:
+    #
+    #   "switch to MARS"
+    #   "use MARS"
+    #   "change to MARS"
+    #
+    # all resolve to:
+    #
+    #   provider = "groq"
+    #
+
+    PROVIDER_ALIASES = {
+        "mars": "groq",
+        "groq": "groq",
+        "ollama": "ollama",
+        "gemini": "gemini",
+    }
 
     # ============================================================
     # MAIN PARSER
@@ -75,19 +102,12 @@ class IntentParser:
 
         message = str(message or "").strip()
 
-        # Normalize whitespace and common spoken punctuation.
+        # Normalize whitespace.
         message = re.sub(r"\s+", " ", message)
 
         lower = message.lower().strip()
 
-        # Remove terminal punctuation so:
-        #
-        #   "Read my latest email."
-        #
-        # behaves the same as:
-        #
-        #   "Read my latest email"
-        #
+        # Remove terminal punctuation.
         normalized = lower.rstrip("!?.,;:")
 
         # ========================================================
@@ -106,13 +126,6 @@ class IntentParser:
 
         # ========================================================
         # GMAIL
-        #
-        # Gmail is checked first because words such as:
-        #
-        # delete
-        # remove
-        #
-        # can otherwise be interpreted as memory commands.
         # ========================================================
 
         gmail_intent = self._parse_gmail(
@@ -399,32 +412,70 @@ class IntentParser:
         # SWITCH PROVIDER
         # --------------------------------------------------------
 
-        if lower.startswith(
-            (
-                "use ",
-                "switch to ",
-                "switch provider to ",
-            )
-        ):
+        provider_switch_prefixes = (
+            "use ",
+            "switch to ",
+            "switch provider to ",
+            "change to ",
+            "change provider to ",
+        )
 
-            if "gemini" in lower:
+        for prefix in provider_switch_prefixes:
+
+            if not lower.startswith(prefix):
+                continue
+
+            provider_text = message[
+                len(prefix):
+            ].strip().lower()
+
+            # Remove punctuation.
+            provider_text = provider_text.rstrip(
+                "!?.,;:"
+            ).strip()
+
+            if not provider_text:
+                continue
+
+            # Direct alias lookup.
+            if provider_text in self.PROVIDER_ALIASES:
+
+                provider_name = self.PROVIDER_ALIASES[
+                    provider_text
+                ]
 
                 return Intent(
                     intent="switch_provider",
                     entities={
-                        "provider": "gemini"
+                        "provider": provider_name,
+                        "alias": provider_text,
                     },
                     confidence=1.0,
                 )
 
-            if "ollama" in lower or "flash" in lower:
-                return Intent(
-                    intent="switch_provider",
-                    entities={
-                        "provider": "ollama"
-                    },
-                    confidence=1.0,
-                )
+            # Also allow commands such as:
+            #
+            # "switch to MARS please"
+            #
+
+            words = provider_text.split()
+
+            for word in words:
+
+                if word in self.PROVIDER_ALIASES:
+
+                    provider_name = (
+                        self.PROVIDER_ALIASES[word]
+                    )
+
+                    return Intent(
+                        intent="switch_provider",
+                        entities={
+                            "provider": provider_name,
+                            "alias": word,
+                        },
+                        confidence=1.0,
+                    )
 
         # ========================================================
         # SPOTIFY
@@ -486,16 +537,6 @@ class IntentParser:
         # NORMALIZE E-MAIL / E-MAILS
         # ========================================================
 
-        # Treat:
-        #
-        #   e-mail
-        #   e-mails
-        #
-        # exactly like:
-        #
-        #   email
-        #   emails
-        #
         lower = re.sub(
             r"\be[\-\s]?mails?\b",
             "email",
@@ -561,8 +602,6 @@ class IntentParser:
 
         # ========================================================
         # LATEST EMAIL
-        #
-        # Put this BEFORE broad email detection.
         # ========================================================
 
         latest_phrases = (
@@ -743,10 +782,7 @@ class IntentParser:
 
         if has_email_word:
 
-            # ----------------------------------------------------
-            # CHECK / SHOW / READ / LOOK AT EMAIL
-            # ----------------------------------------------------
-
+            # CHECK / SHOW / READ / LOOK AT
             if re.search(
                 r"\b(?:check|show|look at|view)\b.*"
                 r"\b(?:email|emails|mail|mails|gmail|inbox)\b",
@@ -763,10 +799,7 @@ class IntentParser:
                     },
                 )
 
-            # ----------------------------------------------------
             # DID I GET...
-            # ----------------------------------------------------
-
             if re.search(
                 r"\b(?:did|have)\s+i\s+"
                 r"(?:get|receive|received|got)\b",
@@ -783,10 +816,7 @@ class IntentParser:
                     },
                 )
 
-            # ----------------------------------------------------
             # WHAT EMAILS...
-            # ----------------------------------------------------
-
             if re.search(
                 r"\bwhat\s+(?:emails?|mails?)\b",
                 lower,
@@ -802,10 +832,7 @@ class IntentParser:
                     },
                 )
 
-            # ----------------------------------------------------
             # WHO EMAILED...
-            # ----------------------------------------------------
-
             if re.search(
                 r"\bwho\s+(?:emailed|sent)\b",
                 lower,
@@ -1062,10 +1089,7 @@ class IntentParser:
 
             remainder_lower = remainder.lower()
 
-            # ----------------------------------------------------
             # AS READ
-            # ----------------------------------------------------
-
             if remainder_lower.startswith(
                 "as read "
             ):
@@ -1108,10 +1132,7 @@ class IntentParser:
                         },
                     )
 
-            # ----------------------------------------------------
             # AS UNREAD
-            # ----------------------------------------------------
-
             if remainder_lower.startswith(
                 "as unread "
             ):
