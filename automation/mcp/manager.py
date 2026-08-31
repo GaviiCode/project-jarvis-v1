@@ -1,15 +1,37 @@
 from __future__ import annotations
 
+import asyncio
+import os
+import threading
 from dataclasses import dataclass
-from pathlib import Path
+from typing import Any
 
 from automation.mcp.client import MCPClient
 
+
+# ============================================================
+# MCP SERVER CONFIGURATION
+# ============================================================
 
 @dataclass
 class MCPServerConfig:
     """
     Configuration for one MCP server.
+
+    Example:
+
+        MCPServerConfig(
+            name="spotify",
+            command="npx",
+            args=[
+                "-y",
+                "@modelcontextprotocol/server-spotify",
+            ],
+            env={
+                "SPOTIFY_CLIENT_ID": "...",
+                "SPOTIFY_CLIENT_SECRET": "...",
+            },
+        )
     """
 
     name: str
@@ -17,211 +39,1013 @@ class MCPServerConfig:
     args: list[str]
     env: dict[str, str] | None = None
 
+    # Optional working directory.
+    cwd: str | None = None
+
+    # Automatically reconnect when enabled.
+    auto_reconnect: bool = True
+
+    # Maximum number of reconnect attempts.
+    max_reconnect_attempts: int = 3
+
+
+# ============================================================
+# MCP SERVER STATE
+# ============================================================
+
+@dataclass
+class MCPServer:
+    """
+    Runtime state for a connected MCP server.
+    """
+
+    config: MCPServerConfig
+    client: MCPClient | None = None
+
+    connected: bool = False
+    connecting: bool = False
+
+    reconnect_attempts: int = 0
+
+    last_error: Exception | None = None
+
+
+# ============================================================
+# MCP MANAGER
+# ============================================================
 
 class MCPManager:
     """
-    Manages multiple MCP server connections for JARVIS.
+    Central MCP lifecycle manager for JARVIS.
 
-    Currently supported:
+    Responsibilities:
 
-        Spotify
-        Gmail
+        - Register MCP servers
+        - Connect MCP servers
+        - Disconnect MCP servers
+        - Discover MCP tools
+        - Execute MCP tools
+        - Keep connections alive
+        - Reconnect failed servers
+        - Provide server status
+        - Safely shut everything down
+
+    The manager intentionally does NOT contain natural-language
+    command parsing.
+
+    Natural language:
+
+        IntentParser
+            ↓
+        JarvisEngine
+            ↓
+        MCPToolRegistry
+            ↓
+        MCPManager
+            ↓
+        MCP server
     """
+
+    # ========================================================
+    # INITIALIZATION
+    # ========================================================
 
     def __init__(self):
 
-        self._servers: dict[str, MCPClient] = {}
+        self._servers: dict[str, MCPServer] = {}
 
-    # ============================================================
-    # CONNECT
-    # ============================================================
+        self._lock = threading.RLock()
+
+        self._shutdown = False
+
+        self._initialized = False
+
+    # ========================================================
+    # SERVER REGISTRATION
+    # ========================================================
+
+    def register_server(
+        self,
+        config: MCPServerConfig,
+    ) -> MCPServer:
+
+        if not isinstance(
+            config,
+            MCPServerConfig,
+        ):
+            raise TypeError(
+                "config must be an MCPServerConfig."
+            )
+
+        name = config.name.strip()
+
+        if not name:
+
+            raise ValueError(
+                "MCP server name cannot be empty."
+            )
+
+        key = name.lower()
+
+        with self._lock:
+
+            if key in self._servers:
+
+                raise RuntimeError(
+                    f"MCP server already registered: {name}"
+                )
+
+            server = MCPServer(
+                config=config
+            )
+
+            self._servers[key] = server
+
+        print(
+            f"[MCP] Registered server: {name}"
+        )
+
+        return server
+
+    # ========================================================
+    # SERVER LOOKUP
+    # ========================================================
+
+    def get_server(
+        self,
+        server_name: str,
+    ) -> MCPServer:
+
+        if not server_name:
+
+            raise RuntimeError(
+                "MCP server name is empty."
+            )
+
+        key = str(
+            server_name
+        ).strip().lower()
+
+        with self._lock:
+
+            server = self._servers.get(
+                key
+            )
+
+        if server is None:
+
+            raise RuntimeError(
+                f"MCP server not found: "
+                f"{server_name}"
+            )
+
+        return server
+
+    # ========================================================
+    # LIST SERVERS
+    # ========================================================
+
+    def list_servers(self) -> list[str]:
+
+        with self._lock:
+
+            return [
+                server.config.name
+                for server in self._servers.values()
+            ]
+
+    # ========================================================
+    # CONNECT SERVER
+    # ========================================================
 
     async def connect_server(
         self,
         config: MCPServerConfig,
-    ) -> None:
+    ) -> MCPServer:
 
-        if config.name in self._servers:
+        if self._shutdown:
 
             raise RuntimeError(
-                f"MCP server '{config.name}' "
-                f"is already connected."
+                "MCPManager is shutting down."
             )
 
-        client = MCPClient(
-            server_command=config.command,
-            server_args=config.args,
-            server_env=config.env,
-        )
+        key = config.name.strip().lower()
 
-        await client.connect()
+        # ----------------------------------------------------
+        # Register if necessary
+        # ----------------------------------------------------
 
-        self._servers[config.name] = client
+        with self._lock:
 
-    # ============================================================
-    # DISCONNECT
-    # ============================================================
+            server = self._servers.get(
+                key
+            )
+
+            if server is None:
+
+                server = MCPServer(
+                    config=config
+                )
+
+                self._servers[key] = server
+
+            else:
+
+                server.config = config
+
+        # ----------------------------------------------------
+        # Already connected
+        # ----------------------------------------------------
+
+        if server.connected and server.client:
+
+            print(
+                f"[MCP] {config.name} already connected."
+            )
+
+            return server
+
+        # ----------------------------------------------------
+        # Prevent duplicate connection attempts
+        # ----------------------------------------------------
+
+        if server.connecting:
+
+            raise RuntimeError(
+                f"MCP server is already connecting: "
+                f"{config.name}"
+            )
+
+        server.connecting = True
+        server.last_error = None
+
+        try:
+
+            print(
+                f"[MCP] Starting server: "
+                f"{config.name}"
+            )
+
+            print(
+                f"[MCP] Command: "
+                f"{config.command}"
+            )
+
+            print(
+                f"[MCP] Arguments: "
+                f"{config.args}"
+            )
+
+            # ------------------------------------------------
+            # Environment
+            # ------------------------------------------------
+
+            environment = os.environ.copy()
+
+            if config.env:
+
+                for key_name, value in config.env.items():
+
+                    if value is None:
+                        continue
+
+                    environment[
+                        str(key_name)
+                    ] = str(value)
+
+            # ------------------------------------------------
+            # Create client
+            # ------------------------------------------------
+
+            client = MCPClient(
+                command=config.command,
+                args=config.args,
+                env=environment,
+                cwd=config.cwd,
+            )
+
+            # ------------------------------------------------
+            # Connect
+            # ------------------------------------------------
+
+            await client.connect()
+
+            server.client = client
+            server.connected = True
+            server.connecting = False
+            server.reconnect_attempts = 0
+            server.last_error = None
+
+            print(
+                f"[MCP] Connected: "
+                f"{config.name}"
+            )
+
+            return server
+
+        except Exception as error:
+
+            server.connecting = False
+            server.connected = False
+            server.client = None
+            server.last_error = error
+
+            print(
+                f"[MCP] Connection failed: "
+                f"{config.name}: {error}"
+            )
+
+            raise
+
+    # ========================================================
+    # CONNECT ALL
+    # ========================================================
+
+    async def connect_all(
+        self,
+        configs: list[MCPServerConfig],
+    ) -> dict[str, MCPServer]:
+
+        results: dict[str, MCPServer] = {}
+
+        for config in configs:
+
+            try:
+
+                server = await self.connect_server(
+                    config
+                )
+
+                results[
+                    config.name
+                ] = server
+
+            except Exception as error:
+
+                print(
+                    f"[MCP] Failed to connect "
+                    f"{config.name}: {error}"
+                )
+
+        self._initialized = True
+
+        return results
+
+    # ========================================================
+    # DISCONNECT SERVER
+    # ========================================================
 
     async def disconnect_server(
-        self,
-        name: str,
-    ) -> None:
-
-        client = self._servers.pop(
-            name,
-            None,
-        )
-
-        if client is None:
-
-            return
-
-        await client.disconnect()
-
-    # ============================================================
-    # DISCONNECT ALL
-    # ============================================================
-
-    async def disconnect_all(self) -> None:
-
-        for name in list(
-            self._servers.keys()
-        ):
-
-            await self.disconnect_server(
-                name
-            )
-
-    # ============================================================
-    # GET SERVER
-    # ============================================================
-
-    def get_server(
-        self,
-        name: str,
-    ) -> MCPClient:
-
-        client = self._servers.get(
-            name
-        )
-
-        if client is None:
-
-            raise RuntimeError(
-                f"MCP server '{name}' "
-                f"is not connected."
-            )
-
-        return client
-
-    # ============================================================
-    # LIST TOOLS
-    # ============================================================
-
-    async def list_tools(
         self,
         server_name: str,
     ):
 
-        client = self.get_server(
+        server = self.get_server(
             server_name
         )
 
-        return await client.list_tools()
+        client = server.client
 
-    # ============================================================
+        if client is None:
+
+            server.connected = False
+
+            return
+
+        print(
+            f"[MCP] Disconnecting: "
+            f"{server.config.name}"
+        )
+
+        try:
+
+            await client.disconnect()
+
+        except Exception as error:
+
+            print(
+                f"[MCP] Disconnect error "
+                f"for {server.config.name}: "
+                f"{error}"
+            )
+
+        finally:
+
+            server.client = None
+            server.connected = False
+            server.connecting = False
+
+    # ========================================================
+    # DISCONNECT ALL
+    # ========================================================
+
+    async def disconnect_all(self):
+
+        print(
+            "[MCP] Disconnecting all servers..."
+        )
+
+        with self._lock:
+
+            servers = list(
+                self._servers.values()
+            )
+
+        for server in servers:
+
+            try:
+
+                await self.disconnect_server(
+                    server.config.name
+                )
+
+            except Exception as error:
+
+                print(
+                    f"[MCP] Failed to disconnect "
+                    f"{server.config.name}: "
+                    f"{error}"
+                )
+
+        self._initialized = False
+
+        print(
+            "[MCP] All MCP servers disconnected."
+        )
+
+    # ========================================================
+    # DISCOVER TOOLS
+    # ========================================================
+
+    async def discover_tools(
+        self,
+        server_name: str,
+    ):
+
+        server = self.get_server(
+            server_name
+        )
+
+        if not server.connected:
+
+            raise RuntimeError(
+                f"MCP server is not connected: "
+                f"{server_name}"
+            )
+
+        if server.client is None:
+
+            raise RuntimeError(
+                f"MCP client unavailable: "
+                f"{server_name}"
+            )
+
+        return await server.client.list_tools()
+
+    # ========================================================
     # CALL TOOL
-    # ============================================================
+    # ========================================================
 
     async def call_tool(
         self,
         server_name: str,
         tool_name: str,
-        arguments: dict | None = None,
+        arguments: dict[str, Any] | None = None,
     ):
 
-        client = self.get_server(
+        if self._shutdown:
+
+            raise RuntimeError(
+                "MCPManager is shutting down."
+            )
+
+        server = self.get_server(
             server_name
         )
 
-        return await client.call_tool(
-            tool_name,
-            arguments,
+        if not server.connected:
+
+            raise RuntimeError(
+                f"MCP server is offline: "
+                f"{server_name}"
+            )
+
+        client = server.client
+
+        if client is None:
+
+            raise RuntimeError(
+                f"MCP client unavailable: "
+                f"{server_name}"
+            )
+
+        if not tool_name:
+
+            raise RuntimeError(
+                "MCP tool name cannot be empty."
+            )
+
+        if arguments is None:
+
+            arguments = {}
+
+        print(
+            "[MCP] Tool call:"
+            f" {server_name}.{tool_name}"
         )
 
+        print(
+            "[MCP] Arguments:"
+            f" {arguments}"
+        )
 
-# ================================================================
-# PROJECT ROOT
-# ================================================================
+        try:
 
-def get_project_root() -> Path:
-    """
-    Return the JARVIS project root directory.
-    """
+            result = await client.call_tool(
+                tool_name,
+                arguments,
+            )
 
-    return Path(
-        __file__
-    ).resolve().parents[2]
+            print(
+                "[MCP] Tool completed:"
+                f" {server_name}.{tool_name}"
+            )
+
+            return result
+
+        except Exception as error:
+
+            server.last_error = error
+
+            print(
+                "[MCP] Tool failed:"
+                f" {server_name}.{tool_name}: "
+                f"{error}"
+            )
+
+            # ------------------------------------------------
+            # Mark connection unhealthy.
+            #
+            # We don't automatically reconnect here because
+            # some MCP failures are tool-level failures.
+            # ------------------------------------------------
+
+            raise
+
+    # ========================================================
+    # SERVER STATUS
+    # ========================================================
+
+    def is_connected(
+        self,
+        server_name: str,
+    ) -> bool:
+
+        try:
+
+            server = self.get_server(
+                server_name
+            )
+
+            return (
+                server.connected
+                and server.client is not None
+            )
+
+        except Exception:
+
+            return False
+
+    # ========================================================
+    # SERVER INFORMATION
+    # ========================================================
+
+    def get_server_status(
+        self,
+        server_name: str,
+    ) -> dict[str, Any]:
+
+        server = self.get_server(
+            server_name
+        )
+
+        return {
+            "name": server.config.name,
+            "connected": server.connected,
+            "connecting": server.connecting,
+            "reconnect_attempts": (
+                server.reconnect_attempts
+            ),
+            "last_error": (
+                str(server.last_error)
+                if server.last_error
+                else None
+            ),
+        }
+
+    # ========================================================
+    # ALL SERVER STATUS
+    # ========================================================
+
+    def get_all_server_status(
+        self,
+    ) -> list[dict[str, Any]]:
+
+        with self._lock:
+
+            servers = list(
+                self._servers.values()
+            )
+
+        return [
+            {
+                "name": server.config.name,
+                "connected": server.connected,
+                "connecting": server.connecting,
+                "reconnect_attempts": (
+                    server.reconnect_attempts
+                ),
+                "last_error": (
+                    str(server.last_error)
+                    if server.last_error
+                    else None
+                ),
+            }
+            for server in servers
+        ]
+
+    # ========================================================
+    # RECONNECT SERVER
+    # ========================================================
+
+    async def reconnect_server(
+        self,
+        server_name: str,
+    ):
+
+        server = self.get_server(
+            server_name
+        )
+
+        if self._shutdown:
+
+            raise RuntimeError(
+                "MCPManager is shutting down."
+            )
+
+        server.reconnect_attempts += 1
+
+        print(
+            f"[MCP] Reconnecting "
+            f"{server.config.name} "
+            f"(attempt "
+            f"{server.reconnect_attempts})..."
+        )
+
+        try:
+
+            await self.disconnect_server(
+                server.config.name
+            )
+
+        except Exception:
+            pass
+
+        return await self.connect_server(
+            server.config
+        )
+
+    # ========================================================
+    # HEALTH CHECK
+    # ========================================================
+
+    async def health_check(
+        self,
+        server_name: str,
+    ) -> bool:
+
+        server = self.get_server(
+            server_name
+        )
+
+        if not server.connected:
+            return False
+
+        if server.client is None:
+            return False
+
+        try:
+
+            await server.client.list_tools()
+
+            return True
+
+        except Exception as error:
+
+            server.last_error = error
+
+            return False
+
+    # ========================================================
+    # HEALTH CHECK ALL
+    # ========================================================
+
+    async def health_check_all(
+        self,
+    ) -> dict[str, bool]:
+
+        with self._lock:
+
+            names = [
+                server.config.name
+                for server in self._servers.values()
+            ]
+
+        results = {}
+
+        for name in names:
+
+            try:
+
+                results[name] = (
+                    await self.health_check(
+                        name
+                    )
+                )
+
+            except Exception:
+
+                results[name] = False
+
+        return results
+
+    # ========================================================
+    # RECONNECT OFFLINE SERVERS
+    # ========================================================
+
+    async def reconnect_offline_servers(self):
+
+        if self._shutdown:
+            return
+
+        with self._lock:
+
+            servers = list(
+                self._servers.values()
+            )
+
+        for server in servers:
+
+            if server.connected:
+                continue
+
+            if not server.config.auto_reconnect:
+                continue
+
+            if (
+                server.reconnect_attempts
+                >= server.config.max_reconnect_attempts
+            ):
+                continue
+
+            try:
+
+                await self.reconnect_server(
+                    server.config.name
+                )
+
+            except Exception as error:
+
+                print(
+                    f"[MCP] Reconnect failed "
+                    f"for {server.config.name}: "
+                    f"{error}"
+                )
+
+    # ========================================================
+    # SHUTDOWN
+    # ========================================================
+
+    async def shutdown(self):
+
+        if self._shutdown:
+            return
+
+        self._shutdown = True
+
+        print(
+            "[MCP] MCPManager shutdown started."
+        )
+
+        try:
+
+            await self.disconnect_all()
+
+        finally:
+
+            with self._lock:
+
+                self._servers.clear()
+
+            self._initialized = False
+
+            print(
+                "[MCP] MCPManager shutdown complete."
+            )
+
+    # ========================================================
+    # PROPERTIES
+    # ========================================================
+
+    @property
+    def initialized(self) -> bool:
+
+        return self._initialized
+
+    @property
+    def shutting_down(self) -> bool:
+
+        return self._shutdown
 
 
-# ================================================================
-# SPOTIFY
-# ================================================================
+# ============================================================
+# ENVIRONMENT HELPER
+# ============================================================
+
+def _get_env(
+    name: str,
+) -> str | None:
+
+    value = os.getenv(
+        name
+    )
+
+    if value is None:
+        return None
+
+    value = value.strip()
+
+    if not value:
+        return None
+
+    return value
+
+
+# ============================================================
+# SPOTIFY CONFIG
+# ============================================================
 
 def create_spotify_config() -> MCPServerConfig:
-    """
-    Create the configuration for the Spotify MCP server.
-    """
 
-    project_root = (
-        get_project_root()
+    env = {}
+
+    client_id = _get_env(
+        "SPOTIFY_CLIENT_ID"
     )
 
-    spotify_server = (
-        project_root
-        / "spotify-mcp-server"
-        / "build"
-        / "index.js"
+    client_secret = _get_env(
+        "SPOTIFY_CLIENT_SECRET"
     )
 
-    if not spotify_server.exists():
+    redirect_uri = _get_env(
+        "SPOTIFY_REDIRECT_URI"
+    )
 
-        raise FileNotFoundError(
-            "Spotify MCP server not found:\n"
-            f"{spotify_server}"
-        )
+    if client_id:
+        env["SPOTIFY_CLIENT_ID"] = client_id
+
+    if client_secret:
+        env["SPOTIFY_CLIENT_SECRET"] = client_secret
+
+    if redirect_uri:
+        env["SPOTIFY_REDIRECT_URI"] = redirect_uri
 
     return MCPServerConfig(
         name="spotify",
-        command="node",
+        command="npx",
         args=[
-            str(spotify_server)
+            "-y",
+            "@danielfoch/spotify-mcp-server",
         ],
+        env=env,
+        auto_reconnect=True,
+        max_reconnect_attempts=3,
     )
 
 
-# ================================================================
-# GMAIL
-# ================================================================
+# ============================================================
+# GMAIL CONFIG
+# ============================================================
 
 def create_gmail_config() -> MCPServerConfig:
-    """
-    Create the configuration for the Gmail MCP server.
 
-    The Gmail MCP package handles Google OAuth itself.
+    home = os.path.expanduser(
+        "~"
+    )
 
-    Required OAuth file:
+    gmail_directory = os.path.join(
+        home,
+        ".gmail-mcp",
+    )
 
-        %USERPROFILE%\\.gmail-mcp\\gcp-oauth.keys.json
-    """
+    oauth_file = os.path.join(
+        gmail_directory,
+        "gcp-oauth.keys.json",
+    )
+
+    credentials_file = os.path.join(
+        gmail_directory,
+        "credentials.json",
+    )
+
+    env = {}
+
+    # --------------------------------------------------------
+    # OAuth file
+    # --------------------------------------------------------
+
+    if os.path.exists(
+        oauth_file
+    ):
+
+        env[
+            "GMAIL_OAUTH_PATH"
+        ] = oauth_file
+
+    # --------------------------------------------------------
+    # Credentials
+    # --------------------------------------------------------
+
+    if os.path.exists(
+        credentials_file
+    ):
+
+        env[
+            "GMAIL_CREDENTIALS_PATH"
+        ] = credentials_file
 
     return MCPServerConfig(
         name="gmail",
-
         command="npx",
-
         args=[
             "-y",
             "@gongrzhe/server-gmail-autoauth-mcp",
         ],
+        env=env,
+        auto_reconnect=True,
+        max_reconnect_attempts=3,
+    )
+
+
+# ============================================================
+# TAVILY / WEB CONFIG
+# ============================================================
+
+def create_tavily_config() -> MCPServerConfig:
+
+    env = {}
+
+    api_key = _get_env(
+        "TAVILY_API_KEY"
+    )
+
+    if api_key:
+
+        env[
+            "TAVILY_API_KEY"
+        ] = api_key
+
+    return MCPServerConfig(
+        name="web",
+        command="npx",
+        args=[
+            "-y",
+            "tavily-mcp@latest",
+        ],
+        env=env,
+        auto_reconnect=True,
+        max_reconnect_attempts=3,
+    )
+
+
+# ============================================================
+# OPTIONAL GENERIC MCP CONFIG
+# ============================================================
+
+def create_generic_mcp_config(
+    name: str,
+    command: str,
+    args: list[str] | None = None,
+    env: dict[str, str] | None = None,
+    cwd: str | None = None,
+) -> MCPServerConfig:
+
+    return MCPServerConfig(
+        name=name,
+        command=command,
+        args=args or [],
+        env=env or {},
+        cwd=cwd,
+        auto_reconnect=True,
+        max_reconnect_attempts=3,
     )

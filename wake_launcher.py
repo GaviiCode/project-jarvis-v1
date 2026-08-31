@@ -1,17 +1,22 @@
+from __future__ import annotations
+
 import os
-import time
 import subprocess
+import time
 
 from voice.microphone import MicrophoneManager
 from voice.audio import AudioNormalizer
 from voice.vad import VoiceActivityDetector
 from voice.speech_capture import SpeechCapture
 from voice.stt import SpeechToText
-from voice.wake_word import WakeWordDetector
+
+# IMPORTANT:
+# Use the detector that actually exists in your project.
+from jarvis_wake_listener import WakeWordDetector
 
 
 # ============================================================
-# CONFIGURATION
+# PROJECT CONFIGURATION
 # ============================================================
 
 PROJECT_DIR = os.path.dirname(
@@ -23,25 +28,6 @@ START_JARVIS = os.path.join(
     "start_jarvis.bat",
 )
 
-WAKE_PHRASE = [
-    "jarvis",
-    "hey jarvis",
-    "hi jarvis",
-    "hello jarvis",
-    "okay jarvis",
-    "ok jarvis",
-    "yo jarvis",
-    "wake up jarvis",
-    "jarvis wake up",
-    "jarvis listen",
-    "jarvis start listening",
-    "jarvis activate",
-    "activate jarvis",
-    "jarvis are you there",
-    "jarvis are you awake",
-    "jarvis are you listening",
-    "jarvis i need you",
-]
 
 # ============================================================
 # WHISPER CONFIGURATION
@@ -56,8 +42,9 @@ WHISPER_COMPUTE_TYPE = "int8"
 # LAUNCH CONFIGURATION
 # ============================================================
 
-# Minimum time between launch attempts.
 LAUNCH_COOLDOWN = 5
+
+STATUS_CHECK_TIMEOUT = 5
 
 
 # ============================================================
@@ -69,30 +56,30 @@ class WakeLauncher:
     def __init__(self):
 
         print()
-        print("=" * 60)
-        print("        JARVIS ALWAYS-ON WAKE LAUNCHER")
-        print("=" * 60)
+        print("=" * 70)
+        print("             JARVIS ALWAYS-ON WAKE LAUNCHER")
+        print("=" * 70)
         print()
 
-        # ----------------------------------------------------
+        # --------------------------------------------------------
         # Runtime state
-        # ----------------------------------------------------
+        # --------------------------------------------------------
 
         self.running = True
         self.launching = False
-        self.last_launch_time = 0
+        self.last_launch_time = 0.0
 
-        # ----------------------------------------------------
+        # --------------------------------------------------------
         # Microphone
-        # ----------------------------------------------------
+        # --------------------------------------------------------
 
         print("[WAKE] Initializing microphone...")
 
         self.microphone = MicrophoneManager()
 
-        # ----------------------------------------------------
+        # --------------------------------------------------------
         # Audio
-        # ----------------------------------------------------
+        # --------------------------------------------------------
 
         print("[WAKE] Initializing audio...")
 
@@ -100,17 +87,17 @@ class WakeLauncher:
             self.microphone
         )
 
-        # ----------------------------------------------------
-        # VAD
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        # Voice Activity Detection
+        # --------------------------------------------------------
 
         print("[WAKE] Initializing VAD...")
 
         self.vad = VoiceActivityDetector()
 
-        # ----------------------------------------------------
+        # --------------------------------------------------------
         # Speech capture
-        # ----------------------------------------------------
+        # --------------------------------------------------------
 
         print("[WAKE] Initializing speech capture...")
 
@@ -121,11 +108,11 @@ class WakeLauncher:
             max_speech_seconds=8,
         )
 
-        # ----------------------------------------------------
-        # STT
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        # Speech-to-text
+        # --------------------------------------------------------
 
-        print("[WAKE] Loading wake-word STT...")
+        print("[WAKE] Loading Whisper...")
 
         self.stt = SpeechToText(
             model_size=WHISPER_MODEL,
@@ -133,88 +120,90 @@ class WakeLauncher:
             compute_type=WHISPER_COMPUTE_TYPE,
         )
 
-        # ----------------------------------------------------
+        # --------------------------------------------------------
         # Wake detector
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        #
+        # DO NOT pass wake_phrase here.
+        #
+        # jarvis_wake_listener.WakeWordDetector loads the
+        # configured wake phrase itself from:
+        #
+        #     config.settings.get_wake_phrase()
+        #
+        # --------------------------------------------------------
 
         print("[WAKE] Initializing wake detector...")
 
-        self.wake_detector = [
-            WakeWordDetector(
-                wake_phrase=phrase
-            )
-            for phrase in WAKE_PHRASE
-        ]
-
-        # ----------------------------------------------------
-        # Initialization complete
-        # ----------------------------------------------------
+        self.wake_detector = WakeWordDetector()
 
         print()
+
+        print(
+            "[WAKE] Configured wake phrase:"
+        )
+
+        print(
+            f"       {self.wake_detector.get_wake_phrase()}"
+        )
+
+        print()
+
         print("[WAKE] Initialization complete.")
         print()
 
-        print("[WAKE] Trigger phrases:")
-
-        for phrase in WAKE_PHRASE:
-            print(f"       . {phrase}")
-
+        print("[WAKE] Listening continuously...")
         print()
 
-        print("[WAKE] Listening 24/7...")
-        print()
+    # ============================================================
+    # CHECK JARVIS STATUS
+    # ============================================================
 
-    # ========================================================
-    # CHECK WHETHER JARVIS IS RUNNING
-    # ========================================================
-
-    def is_jarvis_running(self):
+    def is_jarvis_running(self) -> bool:
 
         """
-        Check whether the JARVIS backend is currently running.
+        Determine whether the JARVIS FastAPI/Uvicorn backend
+        is already running.
 
-        JARVIS uses:
+        Expected backend command:
 
-            python -m uvicorn api.server:app
+            uvicorn api.server:app
 
-        Therefore we specifically search for the Uvicorn
-        process running api.server:app.
-
-        This is more reliable than simply searching for
-        python.exe because other Python programs may be
-        running on the computer.
         """
 
         try:
 
+            powershell_command = (
+                "Get-CimInstance Win32_Process | "
+                "Where-Object { "
+                "$_.CommandLine -and "
+                "("
+                "$_.CommandLine -match "
+                "'uvicorn.*api\\.server:app' "
+                "-or "
+                "$_.CommandLine -match "
+                "'python.*api\\.server:app'"
+                ")"
+                "} | "
+                "Select-Object -ExpandProperty ProcessId"
+            )
+
             result = subprocess.run(
                 [
-                    "powershell",
+                    "powershell.exe",
                     "-NoProfile",
                     "-ExecutionPolicy",
                     "Bypass",
                     "-Command",
-                    (
-                        "Get-CimInstance Win32_Process | "
-                        "Where-Object { "
-                        "$_.CommandLine -and "
-                        "$_.CommandLine -match "
-                        "'uvicorn\\s+api\\.server:app' "
-                        "} | "
-                        "Select-Object -ExpandProperty ProcessId"
-                    ),
+                    powershell_command,
                 ],
                 capture_output=True,
                 text=True,
                 creationflags=subprocess.CREATE_NO_WINDOW,
-                timeout=5,
+                timeout=STATUS_CHECK_TIMEOUT,
             )
 
             output = result.stdout.strip()
-
-            # ------------------------------------------------
-            # JARVIS found
-            # ------------------------------------------------
 
             if output:
 
@@ -222,11 +211,11 @@ class WakeLauncher:
                     "[WAKE] JARVIS backend detected."
                 )
 
-                return True
+                print(
+                    f"[WAKE] PID(s): {output}"
+                )
 
-            # ------------------------------------------------
-            # JARVIS not found
-            # ------------------------------------------------
+                return True
 
             print(
                 "[WAKE] JARVIS backend is not running."
@@ -234,22 +223,11 @@ class WakeLauncher:
 
             return False
 
-        except Exception as error:
+        except subprocess.TimeoutExpired:
 
             print(
-                f"[WAKE] Failed to check JARVIS status: "
-                f"{error}"
+                "[WAKE] Backend status check timed out."
             )
-
-            # ------------------------------------------------
-            # Safety behavior
-            # ------------------------------------------------
-            #
-            # If the status check fails, assume JARVIS is
-            # already running.
-            #
-            # This prevents accidentally starting a second
-            # JARVIS instance.
 
             print(
                 "[WAKE] Assuming JARVIS is running "
@@ -258,32 +236,49 @@ class WakeLauncher:
 
             return True
 
-    # ========================================================
+        except Exception as error:
+
+            print(
+                "[WAKE] Backend status check failed:"
+            )
+
+            print(
+                f"[WAKE] {error}"
+            )
+
+            print(
+                "[WAKE] Assuming JARVIS is running "
+                "to prevent duplicate launch."
+            )
+
+            return True
+
+    # ============================================================
     # LAUNCH JARVIS
-    # ========================================================
+    # ============================================================
 
     def launch_jarvis(self):
 
-        # ----------------------------------------------------
-        # Prevent simultaneous launch attempts
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        # Prevent duplicate launch attempts
+        # --------------------------------------------------------
 
         if self.launching:
 
             print(
-                "[WAKE] JARVIS launch already in progress."
+                "[WAKE] Launch already in progress."
             )
 
             return
 
-        # ----------------------------------------------------
-        # Cooldown protection
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        # Cooldown
+        # --------------------------------------------------------
 
-        current_time = time.time()
+        now = time.time()
 
         if (
-            current_time - self.last_launch_time
+            now - self.last_launch_time
             < LAUNCH_COOLDOWN
         ):
 
@@ -293,12 +288,14 @@ class WakeLauncher:
 
             return
 
-        # ----------------------------------------------------
-        # Check whether JARVIS is already running
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        # Check backend
+        # --------------------------------------------------------
 
         print()
-        print("[WAKE] Checking JARVIS status...")
+        print(
+            "[WAKE] Checking whether JARVIS is already running..."
+        )
 
         if self.is_jarvis_running():
 
@@ -307,58 +304,49 @@ class WakeLauncher:
             )
 
             print(
-                "[WAKE] Launch skipped."
+                "[WAKE] No new instance will be started."
             )
-
-            print()
-            print(
-                "[WAKE] Continuing 24/7 listening..."
-            )
-            print()
 
             return
 
-        # ----------------------------------------------------
-        # Begin launch
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        # Verify launcher
+        # --------------------------------------------------------
 
-        self.launching = True
-        self.last_launch_time = current_time
+        if not os.path.isfile(START_JARVIS):
 
-        print()
-        print("=" * 60)
-        print("[WAKE] JARVIS TRIGGER DETECTED")
-        print("=" * 60)
-        print()
-
-        # ----------------------------------------------------
-        # Verify start_jarvis.bat
-        # ----------------------------------------------------
-
-        if not os.path.exists(START_JARVIS):
-
+            print()
             print(
-                "[WAKE] ERROR: start_jarvis.bat not found."
+                "[WAKE] ERROR: start_jarvis.bat was not found."
             )
 
             print(
-                f"[WAKE] Expected location:"
+                f"[WAKE] Expected:"
             )
 
             print(
                 f"[WAKE] {START_JARVIS}"
             )
 
-            self.launching = False
+            print()
 
             return
 
-        # ----------------------------------------------------
-        # Launch JARVIS
-        # ----------------------------------------------------
+        # --------------------------------------------------------
+        # Start launch
+        # --------------------------------------------------------
+
+        self.launching = True
+        self.last_launch_time = now
+
+        print()
+        print("=" * 70)
+        print("                 JARVIS WAKE DETECTED")
+        print("=" * 70)
+        print()
 
         print(
-            "[WAKE] Launching start_jarvis.bat..."
+            "[WAKE] Starting JARVIS..."
         )
 
         try:
@@ -374,21 +362,17 @@ class WakeLauncher:
             )
 
             print(
-                "[WAKE] JARVIS launch command sent."
+                "[WAKE] start_jarvis.bat launched."
             )
 
             print(
-                "[WAKE] Wake launcher remains active."
-            )
-
-            print(
-                "[WAKE] Continuing to listen 24/7..."
+                "[WAKE] Wake listener remains active."
             )
 
         except Exception as error:
 
             print(
-                "[WAKE] Failed to launch JARVIS:"
+                "[WAKE] Failed to start JARVIS:"
             )
 
             print(
@@ -399,21 +383,102 @@ class WakeLauncher:
 
             self.launching = False
 
-    # ========================================================
-    # LISTEN
-    # ========================================================
+        print()
+
+    # ============================================================
+    # PROCESS ONE SPEECH SAMPLE
+    # ============================================================
+
+    def process_speech(self, speech):
+
+        if speech is None:
+            return
+
+        try:
+
+            # ----------------------------------------------------
+            # Transcribe
+            # ----------------------------------------------------
+
+            print(
+                "[WAKE] Transcribing..."
+            )
+
+            text = self.stt.transcribe(
+                speech
+            )
+
+            if not text:
+                return
+
+            text = str(text).strip()
+
+            if not text:
+                return
+
+            print(
+                f"[WAKE] Heard: {text}"
+            )
+
+            # ----------------------------------------------------
+            # Wake phrase detection
+            # ----------------------------------------------------
+            #
+            # The detector's actual API is:
+            #
+            #     detector.matches(text)
+            #
+            # NOT:
+            #
+            #     detector.detect(text)
+            #
+            # ----------------------------------------------------
+
+            if self.wake_detector.matches(text):
+
+                print()
+                print(
+                    "[WAKE] Wake phrase matched."
+                )
+
+                print(
+                    f"[WAKE] Phrase: "
+                    f"{self.wake_detector.get_wake_phrase()}"
+                )
+
+                self.launch_jarvis()
+
+            else:
+
+                print(
+                    "[WAKE] No wake phrase detected."
+                )
+
+        except Exception as error:
+
+            print(
+                "[WAKE] Speech processing error:"
+            )
+
+            print(
+                f"[WAKE] {error}"
+            )
+
+    # ============================================================
+    # MAIN LISTENING LOOP
+    # ============================================================
 
     def listen(self):
 
-        """
-        Main 24/7 listening loop.
+        print(
+            "[WAKE] Entering continuous listening loop."
+        )
 
-        IMPORTANT:
-        This loop never stops after detecting a wake phrase.
+        print(
+            "[WAKE] Press CTRL+C to stop."
+        )
 
-        The wake launcher remains alive even when JARVIS is
-        already running.
-        """
+        print()
 
         while self.running:
 
@@ -426,70 +491,29 @@ class WakeLauncher:
                 speech = self.capture.listen()
 
                 if speech is None:
-
-                    continue
-
-                if len(speech) == 0:
-
                     continue
 
                 # ------------------------------------------------
-                # Transcribe speech
+                # Process speech
                 # ------------------------------------------------
 
-                print(
-                    "[WAKE] Transcribing speech..."
-                )
-
-                text = self.stt.transcribe(
+                self.process_speech(
                     speech
                 )
-
-                if not text:
-
-                    continue
-
-                text = text.strip()
-
-                if not text:
-
-                    continue
-
-                print(
-                    f"[WAKE] Heard: {text}"
-                )
-
-                # ------------------------------------------------
-                # Detect wake phrase
-                # ------------------------------------------------
-
-                wake_detected = any(
-                    detector.detect(text)
-                    for detector in self.wake_detector
-                )
-
-                if not wake_detected:
-
-                    continue
-
-                # ------------------------------------------------
-                # Wake phrase detected
-                # ------------------------------------------------
-
-                self.launch_jarvis()
 
                 # ------------------------------------------------
                 # IMPORTANT
                 # ------------------------------------------------
                 #
-                # NEVER return here.
+                # Never exit after a successful wake.
                 #
-                # The wake launcher must continue listening.
+                # The launcher stays alive permanently.
+                #
                 # ------------------------------------------------
 
                 print()
                 print(
-                    "[WAKE] Back to 24/7 listening."
+                    "[WAKE] Listening again..."
                 )
                 print()
 
@@ -497,7 +521,7 @@ class WakeLauncher:
 
                 print()
                 print(
-                    "[WAKE] Interrupted."
+                    "[WAKE] CTRL+C detected."
                 )
 
                 self.running = False
@@ -516,20 +540,14 @@ class WakeLauncher:
                 )
 
                 print(
-                    "[WAKE] Recovering..."
+                    "[WAKE] Recovering in 1 second..."
                 )
-
-                # ------------------------------------------------
-                # Keep the listener alive after an error.
-                # ------------------------------------------------
 
                 time.sleep(1)
 
-        self.running = False
-
-    # ========================================================
+    # ============================================================
     # RUN
-    # ========================================================
+    # ============================================================
 
     def run(self):
 
@@ -539,10 +557,13 @@ class WakeLauncher:
 
         finally:
 
+            self.running = False
+
             print()
             print(
                 "[WAKE] Wake launcher stopped."
             )
+            print()
 
 
 # ============================================================
@@ -576,6 +597,8 @@ def main():
         print(
             f"[WAKE] {error}"
         )
+
+        print()
 
         time.sleep(3)
 

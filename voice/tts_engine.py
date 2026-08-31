@@ -1,60 +1,121 @@
-import os
+from __future__ import annotations
+
+from pathlib import Path
 
 from voice.tts.offline_provider import OfflineTTS
 
 
 class TextToSpeech:
+    """
+    JARVIS Text-to-Speech Manager.
+
+    This is the ONLY layer VoiceAssistant should talk to.
+
+    To change TTS providers later, change the provider setting
+    here without modifying VoiceAssistant.
+
+    Current provider:
+        offline -> Piper
+    """
+
+    # ============================================================
+    # DEFAULT CONFIGURATION
+    # ============================================================
+
+    DEFAULT_PROVIDER = "offline"
+
+    DEFAULT_MODEL = (
+        Path("models")
+        / "tts"
+        / "en_US-lessac-high.onnx"
+    )
+
+    DEFAULT_SPEED = 0.85
+    DEFAULT_VOLUME = 1.0
+
+    # ============================================================
+    # INITIALIZATION
+    # ============================================================
 
     def __init__(
         self,
-        provider="offline",
-        model_path=None,
-        speed=0.85,
-        volume=1.0,
-    ):
+        provider: str = DEFAULT_PROVIDER,
+        model_path: str | None = None,
+        speed: float = DEFAULT_SPEED,
+        volume: float = DEFAULT_VOLUME,
+    ) -> None:
 
         self.provider_name = (
-            provider.lower().strip()
+            str(provider)
+            .lower()
+            .strip()
         )
 
-        if self.provider_name == "offline":
+        self.model_path = (
+            str(model_path)
+            if model_path
+            else str(self.DEFAULT_MODEL)
+        )
 
-            if model_path is None:
+        self.speed = float(speed)
+        self.volume = float(volume)
 
-                model_path = os.path.join(
-                    "models",
-                    "tts",
-                    "en_GB-alan-medium.onnx",
-                )
+        self.provider = self._create_provider()
 
-            self.provider = OfflineTTS(
-                model_path=model_path,
-                length_scale=speed,
-                volume=volume,
-            )
-
-        else:
-
-            raise ValueError(
-                f"Unknown TTS provider: "
-                f"{provider}"
-            )
-
+        print()
+        print("[TTS] ========================================")
+        print("[TTS] TTS Engine Initialized")
+        print("[TTS] ========================================")
         print(
             f"[TTS] Provider: "
             f"{self.provider.get_name()}"
         )
-
         print(
             f"[TTS] Model: "
             f"{self.provider.get_model()}"
         )
+        print("[TTS] ========================================")
+        print()
 
-    # ======================================================
+    # ============================================================
+    # PROVIDER FACTORY
+    # ============================================================
+
+    def _create_provider(self):
+        """
+        Create the selected TTS provider.
+
+        Future providers should be added here.
+
+        Example:
+
+            if self.provider_name == "edge":
+                return EdgeTTS(...)
+
+        VoiceAssistant never needs to know about them.
+        """
+
+        if self.provider_name == "offline":
+
+            return OfflineTTS(
+                model_path=self.model_path,
+                length_scale=self.speed,
+                volume=self.volume,
+            )
+
+        raise ValueError(
+            f"Unknown TTS provider: "
+            f"{self.provider_name}"
+        )
+
+    # ============================================================
     # SYNTHESIZE
-    # ======================================================
+    # ============================================================
 
-    def synthesize(self, text):
+    def synthesize(
+        self,
+        text: str,
+    ) -> str | None:
 
         if not text:
             return None
@@ -63,11 +124,14 @@ class TextToSpeech:
             text
         )
 
-    # ======================================================
+    # ============================================================
     # PLAY
-    # ======================================================
+    # ============================================================
 
-    def play(self, audio_file):
+    def play(
+        self,
+        audio_file: str | None,
+    ) -> None:
 
         if not audio_file:
             return
@@ -76,11 +140,14 @@ class TextToSpeech:
             audio_file
         )
 
-    # ======================================================
+    # ============================================================
     # CLEANUP
-    # ======================================================
+    # ============================================================
 
-    def cleanup(self, audio_file):
+    def cleanup(
+        self,
+        audio_file: str | None,
+    ) -> None:
 
         if not audio_file:
             return
@@ -89,11 +156,14 @@ class TextToSpeech:
             audio_file
         )
 
-    # ======================================================
-    # LEGACY SPEAK
-    # ======================================================
+    # ============================================================
+    # SPEAK
+    # ============================================================
 
-    def speak(self, text):
+    def speak(
+        self,
+        text: str,
+    ) -> None:
 
         if not text:
             return
@@ -102,22 +172,96 @@ class TextToSpeech:
             text
         )
 
-    # ======================================================
-    # STOP
-    # ======================================================
+    # ============================================================
+    # BACKGROUND SPEAK
+    # ============================================================
 
-    def stop(self):
+    def speak_background(
+        self,
+        text: str,
+    ):
+
+        if not text:
+            return None
+
+        speak_background = getattr(
+            self.provider,
+            "speak_background",
+            None,
+        )
+
+        if speak_background is None:
+            return None
+
+        return speak_background(
+            text
+        )
+
+    # ============================================================
+    # STOP
+    # ============================================================
+
+    def stop(self) -> None:
 
         self.provider.stop()
 
-    # ======================================================
-    # INFO
-    # ======================================================
+    # ============================================================
+    # PLAYBACK STATUS
+    # ============================================================
 
-    def get_provider(self):
+    def is_playing(self) -> bool:
+
+        method = getattr(
+            self.provider,
+            "is_playing",
+            None,
+        )
+
+        if method is None:
+            return False
+
+        return bool(
+            method()
+        )
+
+    # ============================================================
+    # PROVIDER INFO
+    # ============================================================
+
+    def get_provider(self) -> str:
 
         return self.provider_name
 
-    def get_model(self):
+    def get_model(self) -> str:
 
         return self.provider.get_model()
+
+    def get_voice(self) -> str:
+
+        method = getattr(
+            self.provider,
+            "get_voice",
+            None,
+        )
+
+        if method is None:
+            return ""
+
+        return method()
+
+    def get_status(self) -> dict:
+
+        method = getattr(
+            self.provider,
+            "get_status",
+            None,
+        )
+
+        if method is not None:
+            return method()
+
+        return {
+            "provider": self.provider_name,
+            "model": self.get_model(),
+            "playing": self.is_playing(),
+        }

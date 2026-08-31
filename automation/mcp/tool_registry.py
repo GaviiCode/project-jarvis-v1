@@ -86,7 +86,18 @@ class MCPToolRegistry:
             server_name
         ).strip()
 
-        tools = await self.manager.list_tools(
+        # ------------------------------------------------------
+        # FIX: MCPManager exposes tool discovery through
+        # discover_tools(), not list_tools(). The registry was
+        # previously calling a method that does not exist on
+        # MCPManager, which raised an AttributeError and, because
+        # Spotify connects first and was not wrapped in a
+        # try/except in the engine, took down the entire MCP
+        # startup sequence before Gmail or Web were ever
+        # attempted.
+        # ------------------------------------------------------
+
+        tools = await self.manager.discover_tools(
             server_name
         )
 

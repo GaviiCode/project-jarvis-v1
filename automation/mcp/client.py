@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from contextlib import AsyncExitStack
-
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -10,28 +9,29 @@ class MCPClient:
     """
     Generic MCP client for JARVIS.
 
-    Supports local stdio MCP servers.
+    Supports local stdio MCP servers such as:
 
-    Examples:
         Spotify
         Gmail
-        Future local MCP servers
+        Tavily
+        Future MCP servers
     """
 
     def __init__(
         self,
-        server_command: str,
-        server_args: list[str] | None = None,
-        server_env: dict[str, str] | None = None,
+        command: str,
+        args: list[str] | None = None,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
     ):
 
-        self.server_command = server_command
+        self.command = command
 
-        self.server_args = (
-            server_args or []
-        )
+        self.args = args or []
 
-        self.server_env = server_env
+        self.env = env
+
+        self.cwd = cwd
 
         self._session: ClientSession | None = None
 
@@ -44,12 +44,8 @@ class MCPClient:
     # ============================================================
 
     async def connect(self) -> None:
-        """
-        Start the MCP server and establish a session.
-        """
 
         if self._connected:
-
             raise RuntimeError(
                 "MCP client is already connected."
             )
@@ -61,17 +57,17 @@ class MCPClient:
             await exit_stack.__aenter__()
 
             server_parameters = StdioServerParameters(
-                command=self.server_command,
-                args=self.server_args,
-                env=self.server_env,
+                command=self.command,
+                args=self.args,
+                env=self.env,
+                cwd=self.cwd,
             )
 
-            (
-                read_stream,
-                write_stream,
-            ) = await exit_stack.enter_async_context(
-                stdio_client(
-                    server_parameters
+            read_stream, write_stream = (
+                await exit_stack.enter_async_context(
+                    stdio_client(
+                        server_parameters
+                    )
                 )
             )
 
@@ -98,11 +94,8 @@ class MCPClient:
         except Exception:
 
             try:
-
                 await exit_stack.aclose()
-
             except Exception as cleanup_error:
-
                 print(
                     "[MCP CLIENT] Cleanup error: "
                     f"{cleanup_error}"
@@ -119,12 +112,8 @@ class MCPClient:
     # ============================================================
 
     async def disconnect(self) -> None:
-        """
-        Cleanly disconnect the MCP server.
-        """
 
         if not self._connected:
-
             return
 
         print(
@@ -138,7 +127,6 @@ class MCPClient:
         self._connected = False
 
         if exit_stack is None:
-
             return
 
         try:
@@ -157,7 +145,7 @@ class MCPClient:
             )
 
     # ============================================================
-    # CONNECTION STATUS
+    # STATUS
     # ============================================================
 
     def is_connected(self) -> bool:
@@ -176,9 +164,7 @@ class MCPClient:
                 "MCP client is not connected."
             )
 
-        result = (
-            await self._session.list_tools()
-        )
+        result = await self._session.list_tools()
 
         return result.tools
 

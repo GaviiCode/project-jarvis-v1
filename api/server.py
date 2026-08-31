@@ -120,6 +120,30 @@ voice_thread = None
 
 voice_stop_event = threading.Event()
 
+# ============================================================
+# PENDING WAKE
+#
+# FIX: /voice/wake previously called wake_jarvis() directly on
+# the FastAPI request-handling thread, while ALSO (when no
+# worker was running yet) starting a brand-new voice_worker
+# background thread. That worker thread immediately resets
+# voice_state and starts calling voice_assistant.listen() on
+# its own - completely independently of, and concurrently
+# with, wake_jarvis()'s greeting/state changes happening on
+# the request thread. Two threads racing to use the same
+# microphone and mutate the same voice_state is what was
+# actually eating the first real command after an automated
+# "wake on startup" call - not a TTS-timing issue.
+#
+# The fix: /voice/wake never touches voice_assistant or
+# voice_state directly for the "wake" action itself. It only
+# sets this flag. The ONLY thread that ever calls
+# wake_jarvis()/voice_assistant.listen() is voice_worker()
+# itself, which checks this flag and wakes itself when set.
+# ============================================================
+
+pending_wake_event = threading.Event()
+
 
 # ============================================================
 # VOICE RESPONSE CALLBACK
@@ -791,6 +815,25 @@ def get_wake_greeting():
 # ============================================================
 
 def speak_wake_greeting(greeting):
+    """
+    Speak the wake greeting and BLOCK until it finishes.
+
+    FIX: this previously called voice_assistant.speak(), which
+    only queues text for synthesis and returns immediately -
+    it does not wait for playback to complete. wake_jarvis()
+    would then return right away, and the voice worker's main
+    loop would immediately start listening for the user's next
+    command while the greeting audio was often still playing.
+    The microphone would pick up the tail end of JARVIS's own
+    greeting instead of (or mixed in with) the user's actual
+    command, so the first command after waking was frequently
+    missed or garbled and had to be repeated.
+
+    voice_assistant.speak_and_wait() queues the same way but
+    blocks until the audio has actually finished playing, so
+    by the time this function returns, the microphone is clear
+    to pick up the user's command.
+    """
 
     if not greeting:
         return
@@ -805,7 +848,24 @@ def speak_wake_greeting(greeting):
     try:
 
         # ----------------------------------------------------
-        # Preferred interface.
+        # Preferred interface - blocks until playback finishes.
+        # ----------------------------------------------------
+
+        if hasattr(
+            voice_assistant,
+            "speak_and_wait"
+        ):
+
+            voice_assistant.speak_and_wait(
+                greeting
+            )
+
+            return
+
+        # ----------------------------------------------------
+        # Older interface - does not block. Kept only for
+        # compatibility with a VoiceAssistant that predates
+        # speak_and_wait().
         # ----------------------------------------------------
 
         if hasattr(
@@ -912,6 +972,10 @@ def wake_jarvis(message):
 
     # --------------------------------------------------------
     # Speak greeting.
+    #
+    # This now BLOCKS until the greeting audio has fully
+    # finished playing - see speak_wake_greeting() above for
+    # why that matters.
     # --------------------------------------------------------
 
     speak_wake_greeting(
@@ -1141,6 +1205,30 @@ def voice_worker():
         )
 
         # ====================================================
+        # PENDING WAKE (checked once at startup)
+        #
+        # Handles an automated "wake on startup" call that hit
+        # /voice/wake before this thread even began running.
+        # This is the ONLY code path that acts on
+        # pending_wake_event, and it runs on THIS thread, so
+        # there is no concurrent second thread touching
+        # voice_assistant/voice_state at the same time.
+        # ====================================================
+
+        if pending_wake_event.is_set():
+
+            pending_wake_event.clear()
+
+            print(
+                "[WAKE] Pending automated wake detected "
+                "at startup."
+            )
+
+            wake_jarvis(
+                "(automated startup wake)"
+            )
+
+        # ====================================================
         # MAIN LOOP
         # ====================================================
 
@@ -1162,6 +1250,36 @@ def voice_worker():
             # =================================================
 
             if sleeping:
+
+                # ---------------------------------------------
+                # Pick up a wake request that arrived while
+                # this thread was busy with a previous listen()
+                # call (e.g. an automated wake triggered a
+                # moment after startup, or after some unrelated
+                # ambient sound completed a capture cycle).
+                # Still runs entirely on THIS thread - no race.
+                # ---------------------------------------------
+
+                if pending_wake_event.is_set():
+
+                    pending_wake_event.clear()
+
+                    print(
+                        "[WAKE] Pending automated wake "
+                        "detected."
+                    )
+
+                    wake_jarvis(
+                        "(automated wake)"
+                    )
+
+                    with voice_lock:
+
+                        sleeping = (
+                            voice_state["sleeping"]
+                        )
+
+                    continue
 
                 with voice_lock:
 
@@ -1220,10 +1338,52 @@ def voice_worker():
                 )
 
                 # ------------------------------------------------
+                # FIX: close the remaining race window. The check
+                # above only catches a pending wake that arrived
+                # BEFORE this listen() call started. If the
+                # automated/API wake instead lands WHILE this
+                # listen() call was already blocked waiting for
+                # audio (the exact timing that used to silently
+                # eat the user's first real command), we land
+                # here with pending_wake_event now set and
+                # "heard" being the user's actual command rather
+                # than a spoken wake phrase. Treat it as the
+                # command instead of discarding it.
+                # ------------------------------------------------
+
+                if pending_wake_event.is_set():
+
+                    pending_wake_event.clear()
+
+                    print(
+                        "[WAKE] Pending wake arrived while "
+                        "listening - treating heard speech as "
+                        "the command."
+                    )
+
+                    wake_jarvis(
+                        "(automated wake)"
+                    )
+
+                    message = heard
+
+                    with voice_lock:
+
+                        sleeping = (
+                            voice_state["sleeping"]
+                        )
+
+                    # Fall through to AWAKE MODE below with
+                    # message already populated - do NOT
+                    # continue, and do NOT run the normal
+                    # wake-phrase-detection branch for this
+                    # iteration.
+
+                # ------------------------------------------------
                 # Detect wake phrase.
                 # ------------------------------------------------
 
-                if not wake_detector.detect(
+                elif not wake_detector.detect(
                     heard
                 ):
 
@@ -1233,71 +1393,78 @@ def voice_worker():
 
                     continue
 
-                print()
-                print("=" * 60)
-                print("[WAKE] WAKE PHRASE DETECTED")
-                print("=" * 60)
+                else:
 
-                # ------------------------------------------------
-                # Remove wake phrase.
-                # ------------------------------------------------
+                    print()
+                    print("=" * 60)
+                    print("[WAKE] WAKE PHRASE DETECTED")
+                    print("=" * 60)
 
-                command = (
-                    wake_detector.remove_wake_phrase(
-                        heard
+                    # ------------------------------------------------
+                    # Remove wake phrase.
+                    # ------------------------------------------------
+
+                    command = (
+                        wake_detector.remove_wake_phrase(
+                            heard
+                        )
                     )
-                )
 
-                command = (
-                    command.strip()
-                    if command
-                    else ""
-                )
-
-                print(
-                    "[WAKE] Remaining command: "
-                    f"'{command}'"
-                )
-
-                # ------------------------------------------------
-                # Wake JARVIS.
-                # ------------------------------------------------
-
-                wake_jarvis(
-                    heard
-                )
-
-                # ------------------------------------------------
-                # Wake phrase only.
-                # ------------------------------------------------
-
-                if not command:
+                    command = (
+                        command.strip()
+                        if command
+                        else ""
+                    )
 
                     print(
-                        "[WAKE] Wake phrase only."
+                        "[WAKE] Remaining command: "
+                        f"'{command}'"
                     )
 
-                    continue
+                    # ------------------------------------------------
+                    # Wake JARVIS.
+                    #
+                    # This now blocks until the greeting has fully
+                    # finished playing (see speak_wake_greeting()),
+                    # so by the time this returns the microphone is
+                    # clear for the user's actual command.
+                    # ------------------------------------------------
 
-                # ------------------------------------------------
-                # Wake phrase + command.
-                #
-                # Example:
-                #
-                # "Jarvis wake up open Chrome"
-                # ------------------------------------------------
-
-                message = command
-
-                # ------------------------------------------------
-                # Re-read current sleeping state.
-                # ------------------------------------------------
-
-                with voice_lock:
-
-                    sleeping = (
-                        voice_state["sleeping"]
+                    wake_jarvis(
+                        heard
                     )
+
+                    # ------------------------------------------------
+                    # Wake phrase only.
+                    # ------------------------------------------------
+
+                    if not command:
+
+                        print(
+                            "[WAKE] Wake phrase only."
+                        )
+
+                        continue
+
+                    # ------------------------------------------------
+                    # Wake phrase + command.
+                    #
+                    # Example:
+                    #
+                    # "Jarvis wake up open Chrome"
+                    # ------------------------------------------------
+
+                    message = command
+
+                    # ------------------------------------------------
+                    # Re-read current sleeping state.
+                    # ------------------------------------------------
+
+                    with voice_lock:
+
+                        sleeping = (
+                            voice_state["sleeping"]
+                        )
 
             # =================================================
             # AWAKE MODE
@@ -1855,31 +2022,60 @@ def wake_voice():
         }
 
     # --------------------------------------------------------
-    # Manually wake JARVIS.
+    # FIX: this used to call wake_jarvis() directly, right here,
+    # on the FastAPI request-handling thread - racing against
+    # the voice_worker thread's own concurrent listen() call
+    # (see the PENDING WAKE comment near pending_wake_event's
+    # declaration for the full explanation). Setting this event
+    # and letting voice_worker() act on it - on its own thread,
+    # with no concurrent thread touching voice_assistant/
+    # voice_state at the same time - is what actually fixes the
+    # "first command after wake gets ignored" bug.
     # --------------------------------------------------------
 
-    wake_jarvis(
-        voice_state["wake_phrase"]
-    )
+    pending_wake_event.set()
 
-    return {
+    # --------------------------------------------------------
+    # Wait briefly for voice_worker() to actually pick up the
+    # pending wake and start speaking, so this HTTP response
+    # reflects real state instead of returning before anything
+    # has actually happened. Not required for correctness (the
+    # worker will process it regardless) - purely so callers
+    # like start_jarvis.bat's /voice/status check right after
+    # this see accurate state.
+    # --------------------------------------------------------
 
-        "success": True,
+    for _ in range(50):
 
-        "state": "listening",
+        with voice_lock:
 
-        "sleeping": False,
+            if voice_state["awake"]:
 
-        "awake": True,
+                break
 
-        "wake_listening": False,
+        time.sleep(0.1)
 
-        "wake_phrase":
-            voice_state["wake_phrase"],
+    with voice_lock:
 
-        "message":
-            "JARVIS is awake.",
-    }
+        return {
+
+            "success": True,
+
+            "state": voice_state["state"],
+
+            "sleeping": voice_state["sleeping"],
+
+            "awake": voice_state["awake"],
+
+            "wake_listening":
+                voice_state["wake_listening"],
+
+            "wake_phrase":
+                voice_state["wake_phrase"],
+
+            "message":
+                "JARVIS wake requested.",
+        }
 
 
 # ============================================================

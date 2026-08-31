@@ -9,7 +9,6 @@ echo                    PROJECT JARVIS
 echo ============================================================
 echo.
 
-
 REM ============================================================
 REM CONFIGURATION
 REM ============================================================
@@ -23,7 +22,6 @@ set "BACKEND_PORT=8000"
 set "GUI_HOST=127.0.0.1"
 set "GUI_PORT=8080"
 
-
 REM ============================================================
 REM CHECK DIRECTORIES
 REM ============================================================
@@ -32,25 +30,24 @@ echo [JARVIS] Checking directories...
 echo.
 
 if not exist "%BACKEND_DIR%" (
-    echo [ERROR] Backend directory does not exist:
-    echo %BACKEND_DIR%
-    echo.
-    pause
-    exit /b 1
+echo [ERROR] Backend directory does not exist:
+echo %BACKEND_DIR%
+echo.
+pause
+exit /b 1
 )
 
 if not exist "%GUI_DIR%" (
-    echo [ERROR] GUI directory does not exist:
-    echo %GUI_DIR%
-    echo.
-    pause
-    exit /b 1
+echo [ERROR] GUI directory does not exist:
+echo %GUI_DIR%
+echo.
+pause
+exit /b 1
 )
 
 echo [JARVIS] Backend directory OK.
 echo [JARVIS] GUI directory OK.
 echo.
-
 
 REM ============================================================
 REM CHECK BACKEND
@@ -62,17 +59,16 @@ echo ============================================================
 echo.
 
 curl.exe -s --max-time 2 ^
-    http://%BACKEND_HOST%:%BACKEND_PORT%/health ^
-    >nul 2>&1
+-o NUL ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/health
 
 if %ERRORLEVEL% EQU 0 (
-    echo [BACKEND] Already running.
-    goto BACKEND_READY
+echo [BACKEND] Already running.
+goto BACKEND_READY
 )
 
 echo [BACKEND] Not running.
 echo.
-
 
 REM ============================================================
 REM START BACKEND
@@ -96,7 +92,6 @@ start "JARVIS BACKEND" /D "%BACKEND_DIR%" cmd /k ^
 echo [BACKEND] Process launched.
 echo.
 
-
 REM ============================================================
 REM WAIT FOR BACKEND
 REM ============================================================
@@ -113,33 +108,32 @@ set /a BACKEND_ATTEMPTS=0
 set /a BACKEND_ATTEMPTS+=1
 
 curl.exe -s --max-time 2 ^
-    http://%BACKEND_HOST%:%BACKEND_PORT%/health ^
-    >nul 2>&1
+-o NUL ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/health
 
 if %ERRORLEVEL% EQU 0 (
-    echo.
-    echo [BACKEND] BACKEND IS READY.
-    goto BACKEND_READY
+echo.
+echo [BACKEND] BACKEND IS READY.
+goto BACKEND_READY
 )
 
 echo [BACKEND] Waiting... !BACKEND_ATTEMPTS!/60
 
 if !BACKEND_ATTEMPTS! GEQ 60 (
-    echo.
-    echo ============================================================
-    echo              BACKEND FAILED TO START
-    echo ============================================================
-    echo.
-    echo Check the JARVIS BACKEND terminal for the error.
-    echo.
-    pause
-    exit /b 1
+echo.
+echo ============================================================
+echo              BACKEND FAILED TO START
+echo ============================================================
+echo.
+echo Check the JARVIS BACKEND terminal for the error.
+echo.
+pause
+exit /b 1
 )
 
 timeout /t 1 /nobreak >nul
 
 goto WAIT_BACKEND
-
 
 REM ============================================================
 REM BACKEND READY
@@ -155,9 +149,9 @@ echo.
 
 echo [BACKEND] http://%BACKEND_HOST%:%BACKEND_PORT%
 echo.
+
 echo [BACKEND] Health check successful.
 echo.
-
 
 REM ============================================================
 REM CHECK GUI
@@ -169,17 +163,16 @@ echo ============================================================
 echo.
 
 curl.exe -s --max-time 2 ^
-    http://%GUI_HOST%:%GUI_PORT% ^
-    >nul 2>&1
+-o NUL ^
+http://%GUI_HOST%:%GUI_PORT%
 
 if %ERRORLEVEL% EQU 0 (
-    echo [GUI] Already running.
-    goto GUI_READY
+echo [GUI] Already running.
+goto GUI_READY
 )
 
 echo [GUI] Not running.
 echo.
-
 
 REM ============================================================
 REM START GUI
@@ -203,7 +196,6 @@ start "JARVIS GUI" /D "%GUI_DIR%" cmd /k ^
 echo [GUI] Process launched.
 echo.
 
-
 REM ============================================================
 REM WAIT FOR GUI
 REM ============================================================
@@ -220,33 +212,32 @@ set /a GUI_ATTEMPTS=0
 set /a GUI_ATTEMPTS+=1
 
 curl.exe -s --max-time 2 ^
-    http://%GUI_HOST%:%GUI_PORT% ^
-    >nul 2>&1
+-o NUL ^
+http://%GUI_HOST%:%GUI_PORT%
 
 if %ERRORLEVEL% EQU 0 (
-    echo.
-    echo [GUI] GUI IS READY.
-    goto GUI_READY
+echo.
+echo [GUI] GUI IS READY.
+goto GUI_READY
 )
 
 echo [GUI] Waiting... !GUI_ATTEMPTS!/60
 
 if !GUI_ATTEMPTS! GEQ 60 (
-    echo.
-    echo ============================================================
-    echo                GUI FAILED TO START
-    echo ============================================================
-    echo.
-    echo Check the JARVIS GUI terminal for the error.
-    echo.
-    pause
-    exit /b 1
+echo.
+echo ============================================================
+echo                 GUI FAILED TO START
+echo ============================================================
+echo.
+echo Check the JARVIS GUI terminal for the error.
+echo.
+pause
+exit /b 1
 )
 
 timeout /t 1 /nobreak >nul
 
 goto WAIT_GUI
-
 
 REM ============================================================
 REM GUI READY
@@ -269,22 +260,120 @@ echo http://%GUI_HOST%:%GUI_PORT%
 echo.
 
 echo [VOICE]
-echo Voice system is initialized by the backend.
+echo Voice system initialized by the backend.
 echo.
 
-echo ============================================================
-echo                 PROJECT JARVIS ONLINE
-echo ============================================================
-echo.
+REM ============================================================
+REM OPEN GUI
+REM ============================================================
 
-echo [JARVIS] Opening GUI...
+echo ============================================================
+echo                  OPENING JARVIS GUI
+echo ============================================================
 echo.
 
 start "" "http://%GUI_HOST%:%GUI_PORT%"
 
+echo [JARVIS] GUI opened.
 echo.
+
+REM ============================================================
+REM WAIT FOR GUI/BACKEND TO FULLY SETTLE
+REM ============================================================
+
+echo ============================================================
+echo              WAITING FOR JARVIS TO INITIALIZE
+echo ============================================================
+echo.
+
+echo [JARVIS] Allowing voice system to initialize...
+timeout /t 3 /nobreak >nul
+
+echo [JARVIS] Initialization wait complete.
+echo.
+
+REM ============================================================
+REM AUTOMATICALLY WAKE JARVIS
+REM ============================================================
+
+echo ============================================================
+echo                 AUTOMATIC JARVIS WAKE
+echo ============================================================
+echo.
+
+echo [JARVIS] Sending automatic wake command...
+echo.
+
+curl.exe -s --max-time 30 ^
+-X POST ^
+-H "Content-Type: application/json" ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/voice/wake ^
+-o NUL
+
+if %ERRORLEVEL% EQU 0 (
+
+```
+echo.
+echo [JARVIS] Automatic wake command sent successfully.
+echo [JARVIS] JARVIS should now be AWAKE.
+echo.
+```
+
+) else (
+
+```
+echo.
+echo [JARVIS] WARNING: Automatic wake command failed.
+echo.
+echo [JARVIS] The backend may still be initializing.
+echo.
+```
+
+)
+
+REM ============================================================
+REM VERIFY JARVIS STATE
+REM ============================================================
+
+echo ============================================================
+echo                 VERIFYING JARVIS STATE
+echo ============================================================
+echo.
+
+timeout /t 2 /nobreak >nul
+
+curl.exe -s --max-time 5 ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/voice/status
+
+echo.
+echo.
+
+REM ============================================================
+REM FINISHED
+REM ============================================================
+
+echo ============================================================
+echo                  PROJECT JARVIS ONLINE
+echo ============================================================
+echo.
+
+echo [JARVIS] Backend : ONLINE
+echo [JARVIS] GUI     : ONLINE
+echo [JARVIS] Voice   : INITIALIZED
+echo [JARVIS] Wake    : AUTOMATIC
+echo.
+
+echo ============================================================
+echo              JARVIS IS READY FOR COMMANDS
+echo ============================================================
+echo.
+
+echo You do NOT need to say "Jarvis" to wake it.
+echo JARVIS has been automatically awakened.
+echo.
+
 echo [JARVIS] Launcher finished.
-echo [JARVIS] Backend and GUI are running in their own windows.
+echo Backend and GUI are running in their own windows.
 echo.
 
 endlocal

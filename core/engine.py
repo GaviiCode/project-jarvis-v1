@@ -3,8 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 import threading
-
-from concurrent.futures import Future
+from typing import Any
 
 from brain.intent_parser import IntentParser
 from providers.provider_manager import ProviderManager
@@ -16,6 +15,7 @@ from automation.mcp.manager import (
     MCPManager,
     create_spotify_config,
     create_gmail_config,
+    create_tavily_config,
 )
 from automation.mcp.tool_registry import MCPToolRegistry
 
@@ -28,52 +28,83 @@ from voice.voice_engine import VoiceEngine
 
 
 class JarvisEngine:
+    """
+    Main JARVIS orchestration engine.
 
-    MCP_INIT_TIMEOUT = 60
+    Responsibilities:
+        - Configuration
+        - AI provider management
+        - MCP lifecycle
+        - Spotify integration
+        - Gmail integration
+        - Web search/extraction
+        - Command routing
+        - Voice input
+        - Text input
+        - Graceful shutdown
+
+    MCP architecture:
+
+        Main Thread
+             |
+             +---- JARVIS Engine
+             |
+             +---- ProviderManager
+             |
+             +---- CommandRouter
+             |
+             +---- VoiceEngine
+             |
+             +---- MCP Manager
+                       |
+                       +---- asyncio event loop
+                       |
+                       +---- Spotify MCP
+                       +---- Gmail MCP
+                       +---- Tavily MCP
+    """
+
+    MCP_INIT_TIMEOUT = 90
     MCP_LOOP_START_TIMEOUT = 10
-    MCP_TOOL_TIMEOUT = 60
+    MCP_TOOL_TIMEOUT = 90
     MCP_SHUTDOWN_TIMEOUT = 30
     MCP_THREAD_JOIN_TIMEOUT = 10
 
-    # ============================================================
-    # INITIALIZATION
-    # ============================================================
-
     def __init__(self):
 
-        self.config = None
-        self.logger = None
+        # ========================================================
+        # CORE
+        # ========================================================
 
-        self.provider_manager = None
-        self.command_router = None
+        self.config: Config | None = None
+        self.logger: Logger | None = None
+
+        self.provider_manager: ProviderManager | None = None
+        self.command_router: CommandRouter | None = None
 
         self.intent_parser = IntentParser()
 
-        self.voice_engine = None
+        self.voice_engine: VoiceEngine | None = None
 
         self.running = False
 
-        # --------------------------------------------------------
+        # ========================================================
         # MCP
-        # --------------------------------------------------------
+        # ========================================================
 
-        self.mcp_manager = None
-        self.mcp_registry = None
+        self.mcp_manager: MCPManager | None = None
+        self.mcp_registry: MCPToolRegistry | None = None
 
-        self._mcp_loop = None
-        self._mcp_thread = None
+        self._mcp_loop: asyncio.AbstractEventLoop | None = None
+        self._mcp_thread: threading.Thread | None = None
 
         self._mcp_ready = threading.Event()
         self._mcp_initialized = threading.Event()
 
-        self._mcp_initialization_error = None
+        self._mcp_initialization_error: Exception | None = None
 
         self._mcp_lifecycle_future = None
-        self._mcp_shutdown_event = None
-
-        # --------------------------------------------------------
-        # Shutdown
-        # --------------------------------------------------------
+        self._mcp_shutdown_event: asyncio.Event | None = None
 
         self._shutdown_lock = threading.Lock()
         self._mcp_shutdown_started = False
@@ -97,6 +128,7 @@ class JarvisEngine:
             self.load_provider()
 
             self.initialize_mcp()
+
             self.load_commands()
 
             self.initialize_voice()
@@ -119,7 +151,9 @@ class JarvisEngine:
 
             try:
                 self.shutdown_mcp()
+
             except Exception as shutdown_error:
+
                 print(
                     "[JARVIS] Shutdown error:"
                     f" {shutdown_error}"
@@ -232,10 +266,6 @@ class JarvisEngine:
             timeout=self.MCP_INIT_TIMEOUT
         ):
 
-            print(
-                "[MCP] Initialization timed out."
-            )
-
             self.shutdown_mcp()
 
             raise RuntimeError(
@@ -256,8 +286,10 @@ class JarvisEngine:
         print("[MCP] MCP system READY.")
         print()
 
+        self._print_mcp_registry()
+
     # ============================================================
-    # MCP LOOP
+    # MCP EVENT LOOP
     # ============================================================
 
     def _run_mcp_loop(self):
@@ -303,18 +335,18 @@ class JarvisEngine:
                     f" {error}"
                 )
 
-            finally:
+            try:
 
-                try:
-                    asyncio.set_event_loop(None)
-                except Exception:
-                    pass
+                asyncio.set_event_loop(None)
 
-                loop.close()
+            except Exception:
+                pass
 
-                print(
-                    "[MCP] Async event loop closed."
-                )
+            loop.close()
+
+            print(
+                "[MCP] Async event loop closed."
+            )
 
     # ============================================================
     # MCP LIFECYCLE
@@ -346,10 +378,6 @@ class JarvisEngine:
 
         except asyncio.CancelledError:
 
-            print(
-                "[MCP] MCP lifecycle cancelled."
-            )
-
             if not self._mcp_initialized.is_set():
 
                 self._mcp_initialization_error = (
@@ -378,7 +406,7 @@ class JarvisEngine:
             if connected:
 
                 print(
-                    "[MCP] MCP lifecycle shutting down..."
+                    "[MCP] Disconnecting MCP servers..."
                 )
 
                 try:
@@ -392,14 +420,14 @@ class JarvisEngine:
                 except Exception as error:
 
                     print(
-                        "[MCP] MCP disconnect error:"
+                        "[MCP] Disconnect error:"
                         f" {error}"
                     )
 
             self._mcp_shutdown_event = None
 
     # ============================================================
-    # CONNECT MCP
+    # CONNECT MCP SERVERS
     # ============================================================
 
     async def _connect_mcp_servers(self):
@@ -414,120 +442,258 @@ class JarvisEngine:
                 "MCPToolRegistry is not initialized."
             )
 
-        # --------------------------------------------------------
-        # Spotify
-        # --------------------------------------------------------
+        # ========================================================
+        # SPOTIFY
+        #
+        # FIX: this connection attempt is now isolated in its
+        # own try/except. Previously an unhandled exception here
+        # (e.g. from tool discovery) would propagate all the way
+        # up through _mcp_lifecycle() and fail MCP initialization
+        # entirely, meaning Gmail and Web were never even
+        # attempted.
+        # ========================================================
 
-        print("[MCP] Connecting to Spotify...")
+        try:
 
-        await self.mcp_manager.connect_server(
-            create_spotify_config()
-        )
-
-        print("[MCP] Spotify connected.")
-
-        print(
-            "[MCP] Discovering Spotify tools..."
-        )
-
-        spotify_tools = (
-            await self.mcp_registry.discover_server(
-                "spotify"
+            await self._connect_mcp_server(
+                name="spotify",
+                config=create_spotify_config(),
             )
-        )
 
-        print(
-            f"[MCP] Registered "
-            f"{len(spotify_tools)} Spotify tools."
-        )
+        except Exception as error:
 
-        for tool in spotify_tools:
+            print()
+            print(
+                "[MCP] Spotify unavailable:"
+                f" {error}"
+            )
 
             print(
-                "[MCP]   - "
-                f"{tool.server_name}.{tool.name}"
+                "[MCP] JARVIS will continue without "
+                "Spotify."
             )
 
-        # --------------------------------------------------------
-        # Gmail
-        # --------------------------------------------------------
+        # ========================================================
+        # GMAIL
+        #
+        # FIX: same isolation as Spotify above, so a Gmail
+        # connection/auth failure can't block Web (or anything
+        # started after it) from being attempted.
+        # ========================================================
 
-        print()
-        print("[MCP] Connecting to Gmail...")
+        try:
 
-        await self.mcp_manager.connect_server(
-            create_gmail_config()
-        )
-
-        print("[MCP] Gmail connected.")
-
-        print(
-            "[MCP] Discovering Gmail tools..."
-        )
-
-        gmail_tools = (
-            await self.mcp_registry.discover_server(
-                "gmail"
+            await self._connect_mcp_server(
+                name="gmail",
+                config=create_gmail_config(),
             )
-        )
 
-        print(
-            f"[MCP] Registered "
-            f"{len(gmail_tools)} Gmail tools."
-        )
+        except Exception as error:
 
-        for tool in gmail_tools:
+            print()
+            print(
+                "[MCP] Gmail unavailable:"
+                f" {error}"
+            )
 
             print(
-                "[MCP]   - "
-                f"{tool.server_name}.{tool.name}"
+                "[MCP] JARVIS will continue without "
+                "Gmail."
             )
 
+        # ========================================================
+        # TAVILY WEB
+        # ========================================================
+
+        try:
+
+            await self._connect_mcp_server(
+                name="web",
+                config=create_tavily_config(),
+            )
+
+        except Exception as error:
+
+            print()
+            print(
+                "[MCP] Web server unavailable:"
+                f" {error}"
+            )
+
+            print(
+                "[MCP] JARVIS will continue without "
+                "web access."
+            )
+
+        # ========================================================
+        # SUMMARY
+        # ========================================================
+
         print()
-        print("[MCP] All MCP servers connected.")
-        print("[MCP] Spotify: READY")
-        print("[MCP] Gmail: READY")
+        print(
+            "[MCP] Server status:"
+        )
+
+        print(
+            "[MCP] Spotify:"
+            f" {'READY' if self._server_ready('spotify') else 'OFFLINE'}"
+        )
+
+        print(
+            "[MCP] Gmail:"
+            f" {'READY' if self._server_ready('gmail') else 'OFFLINE'}"
+        )
+
+        print(
+            "[MCP] Web:"
+            f" {'READY' if self._server_ready('web') else 'OFFLINE'}"
+        )
+
         print()
 
     # ============================================================
-    # REGISTRY STORAGE
+    # CONNECT ONE MCP SERVER
     # ============================================================
 
-    def _get_registry_storage(self):
+    async def _connect_mcp_server(
+        self,
+        name: str,
+        config,
+    ):
+
+        if self.mcp_manager is None:
+            raise RuntimeError(
+                "MCPManager unavailable."
+            )
 
         if self.mcp_registry is None:
-            return None
+            raise RuntimeError(
+                "MCPToolRegistry unavailable."
+            )
 
-        possible_names = (
-            "_tools",
-            "tools",
-            "_tool_registry",
-            "tool_registry",
-            "_registered_tools",
-            "registered_tools",
+        print(
+            f"[MCP] Connecting to {name}..."
         )
 
-        for name in possible_names:
+        await self.mcp_manager.connect_server(
+            config
+        )
 
-            try:
+        print(
+            f"[MCP] {name} connected."
+        )
 
-                storage = getattr(
-                    self.mcp_registry,
-                    name,
-                    None,
-                )
+        print(
+            f"[MCP] Discovering {name} tools..."
+        )
 
-            except Exception:
+        tools = (
+            await self.mcp_registry.discover_server(
+                name
+            )
+        )
 
-                continue
+        print(
+            f"[MCP] Registered "
+            f"{len(tools)} {name} tools."
+        )
 
-            if storage is not None:
-                return storage
+        for tool in tools:
 
-        return None
+            print(
+                "[MCP]   - "
+                f"{tool.server_name}.{tool.name}"
+            )
 
     # ============================================================
-    # REGISTERED TOOL NAMES
+    # SERVER STATUS
+    # ============================================================
+
+    def _server_ready(
+        self,
+        server_name: str,
+    ) -> bool:
+
+        if self.mcp_manager is None:
+            return False
+
+        try:
+
+            server = self.mcp_manager.get_server(
+                server_name
+            )
+
+            return (
+                server.connected
+                and server.client is not None
+            )
+
+        except Exception:
+
+            return False
+
+    # ============================================================
+    # MCP REGISTRY
+    # ============================================================
+
+    def _print_mcp_registry(self):
+
+        if self.mcp_registry is None:
+            return
+
+        print(
+            "[MCP] ================================"
+        )
+
+        print(
+            "[MCP] Registered MCP tools"
+        )
+
+        print(
+            "[MCP] ================================"
+        )
+
+        try:
+
+            servers = (
+                "spotify",
+                "gmail",
+                "web",
+            )
+
+            for server in servers:
+
+                names = (
+                    self.mcp_registry.list_tool_names(
+                        server
+                    )
+                )
+
+                print(
+                    f"[MCP] {server}: "
+                    f"{len(names)} tools"
+                )
+
+                for name in names:
+
+                    print(
+                        f"[MCP]   - "
+                        f"{server}.{name}"
+                    )
+
+        except Exception as error:
+
+            print(
+                "[MCP] Registry display error:"
+                f" {error}"
+            )
+
+        print(
+            "[MCP] ================================"
+        )
+
+    # ============================================================
+    # GET REGISTERED TOOL NAMES
     # ============================================================
 
     def _get_registered_tool_names(
@@ -535,88 +701,34 @@ class JarvisEngine:
         server_name: str,
     ) -> list[str]:
 
-        storage = self._get_registry_storage()
-
-        if storage is None:
+        if self.mcp_registry is None:
             return []
 
-        names = []
+        server = str(
+            server_name
+        ).strip()
 
-        def add_tool(value, key=None):
+        if not server:
+            return []
 
-            value_name = getattr(
-                value,
-                "name",
-                None,
+        try:
+
+            names = (
+                self.mcp_registry.list_tool_names(
+                    server
+                )
             )
 
-            if value_name is None:
+        except Exception as error:
 
-                tool = getattr(
-                    value,
-                    "tool",
-                    None,
-                )
-
-                value_name = getattr(
-                    tool,
-                    "name",
-                    None,
-                )
-
-            value_server = getattr(
-                value,
-                "server_name",
-                None,
+            print(
+                "[MCP] Registry lookup failed:"
+                f" {error}"
             )
 
-            if value_name:
-
-                if (
-                    value_server is None
-                    or value_server.lower()
-                    == server_name.lower()
-                ):
-
-                    names.append(
-                        str(value_name)
-                    )
-
-            if isinstance(key, str):
-
-                if "." in key:
-
-                    prefix, suffix = key.split(
-                        ".",
-                        1,
-                    )
-
-                    if (
-                        prefix.lower()
-                        == server_name.lower()
-                    ):
-
-                        names.append(suffix)
-
-                elif not value_name:
-
-                    names.append(key)
-
-        if isinstance(storage, dict):
-
-            for key, value in storage.items():
-                add_tool(value, key)
-
-        elif isinstance(
-            storage,
-            (list, tuple, set),
-        ):
-
-            for value in storage:
-                add_tool(value)
+            return []
 
         result = []
-
         seen = set()
 
         for name in names:
@@ -634,13 +746,30 @@ class JarvisEngine:
                 continue
 
             seen.add(key)
-
             result.append(name)
 
         return result
 
     # ============================================================
-    # RESOLVE MCP TOOL
+    # NORMALIZE TOOL NAME
+    # ============================================================
+
+    @staticmethod
+    def _normalize_tool_name(
+        value: str,
+    ) -> str:
+
+        if value is None:
+            return ""
+
+        return re.sub(
+            r"[^a-z0-9]",
+            "",
+            str(value).strip().lower(),
+        )
+
+    # ============================================================
+    # RESOLVE TOOL
     # ============================================================
 
     def _resolve_mcp_tool_name(
@@ -668,7 +797,7 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Remove server prefix
+        # server.tool
         # --------------------------------------------------------
 
         if "." in requested:
@@ -680,7 +809,7 @@ class JarvisEngine:
 
             if prefix.lower() == server.lower():
 
-                requested = suffix
+                requested = suffix.strip()
 
         registered = (
             self._get_registered_tool_names(
@@ -688,7 +817,12 @@ class JarvisEngine:
             )
         )
 
-        requested_lower = requested.lower()
+        if not registered:
+
+            raise RuntimeError(
+                f"No tools registered for "
+                f"MCP server '{server}'."
+            )
 
         # --------------------------------------------------------
         # Exact
@@ -705,133 +839,269 @@ class JarvisEngine:
 
         for name in registered:
 
-            if name.lower() == requested_lower:
+            if name.lower() == requested.lower():
+                return name
+
+        # --------------------------------------------------------
+        # Normalized
+        # --------------------------------------------------------
+
+        normalized = (
+            self._normalize_tool_name(
+                requested
+            )
+        )
+
+        for name in registered:
+
+            if (
+                self._normalize_tool_name(name)
+                == normalized
+            ):
 
                 return name
 
         # --------------------------------------------------------
-        # Gmail aliases
+        # Aliases
         # --------------------------------------------------------
 
-        if server.lower() == "gmail":
+        aliases = {
 
-            aliases = {
-                "search": "search_emails",
-                "search_email": "search_emails",
-                "search_emails": "search_emails",
+            "gmail": {
 
-                "read": "read_email",
-                "read_email": "read_email",
+                "search": [
+                    "search_emails",
+                    "searchEmails",
+                    "search_email",
+                ],
 
-                "send": "send_email",
-                "send_email": "send_email",
+                "search_emails": [
+                    "search_emails",
+                    "searchEmails",
+                    "search_email",
+                ],
 
-                "draft": "draft_email",
-                "draft_email": "draft_email",
+                "read": [
+                    "read_email",
+                    "readEmail",
+                    "get_email",
+                    "getEmail",
+                ],
 
-                "modify": "modify_email",
-                "delete": "delete_email",
+                "send": [
+                    "send_email",
+                    "sendEmail",
+                ],
 
-                "labels": "list_email_labels",
-                "list_labels": "list_email_labels",
-            }
+                "draft": [
+                    "draft_email",
+                    "draftEmail",
+                ],
 
-            target = aliases.get(
-                requested_lower
-            )
+                "delete": [
+                    "delete_email",
+                    "deleteEmail",
+                ],
 
-            if target:
+                "labels": [
+                    "list_email_labels",
+                    "listEmailLabels",
+                    "list_labels",
+                    "listLabels",
+                ],
+            },
 
-                for name in registered:
+            "spotify": {
 
-                    if name.lower() == target.lower():
-                        return name
+                "search": [
+                    "searchSpotify",
+                    "search_spotify",
+                    "search",
+                ],
 
-        # --------------------------------------------------------
-        # Spotify aliases
-        # --------------------------------------------------------
+                "play": [
+                    "playMusic",
+                    "play_music",
+                    "play",
+                ],
 
-        if server.lower() == "spotify":
+                "pause": [
+                    "pausePlayback",
+                    "pause_playback",
+                    "pause",
+                ],
 
-            aliases = {
-                "search": "searchSpotify",
-                "searchspotify": "searchSpotify",
+                "resume": [
+                    "resumePlayback",
+                    "resume_playback",
+                    "resume",
+                ],
 
-                "play": "playMusic",
-                "playmusic": "playMusic",
+                "next": [
+                    "skipToNext",
+                    "skip_to_next",
+                    "next",
+                ],
 
-                "pause": "pausePlayback",
-                "pauseplayback": "pausePlayback",
+                "previous": [
+                    "skipToPrevious",
+                    "skip_to_previous",
+                    "previous",
+                ],
 
-                "resume": "resumePlayback",
-                "resumeplayback": "resumePlayback",
+                "queue": [
+                    "addToQueue",
+                    "add_to_queue",
+                    "queue",
+                ],
 
-                "next": "skipToNext",
-                "skip": "skipToNext",
+                "nowplaying": [
+                    "getNowPlaying",
+                    "get_now_playing",
+                    "nowPlaying",
+                ],
+            },
 
-                "previous": "skipToPrevious",
-                "prev": "skipToPrevious",
+            "web": {
 
-                "queue": "addToQueue",
-                "addtoqueue": "addToQueue",
+                "search": [
+                    "tavily_search",
+                    "search",
+                    "web_search",
+                ],
 
-                "nowplaying": "getNowPlaying",
-                "current": "getNowPlaying",
-            }
+                "web_search": [
+                    "tavily_search",
+                    "web_search",
+                    "search",
+                ],
 
-            target = aliases.get(
-                requested_lower
-            )
+                "search_web": [
+                    "tavily_search",
+                    "web_search",
+                    "search",
+                ],
 
-            if target:
+                "browse": [
+                    "tavily_extract",
+                    "extract",
+                ],
 
-                for name in registered:
+                "open": [
+                    "tavily_extract",
+                    "extract",
+                ],
 
-                    if name.lower() == target.lower():
-                        return name
+                "read": [
+                    "tavily_extract",
+                    "extract",
+                ],
 
-        # --------------------------------------------------------
-        # Qualified registry lookup
-        # --------------------------------------------------------
+                "extract": [
+                    "tavily_extract",
+                    "extract",
+                ],
 
-        qualified = (
-            f"{server}.{requested}".lower()
+                "crawl": [
+                    "tavily_crawl",
+                    "crawl",
+                ],
+
+                "map": [
+                    "tavily_map",
+                    "map",
+                ],
+            },
+
+            "tavily": {
+
+                "search": [
+                    "tavily_search",
+                    "search",
+                ],
+
+                "web_search": [
+                    "tavily_search",
+                    "search",
+                ],
+
+                "extract": [
+                    "tavily_extract",
+                    "extract",
+                ],
+
+                "browse": [
+                    "tavily_extract",
+                    "extract",
+                ],
+            },
+        }
+
+        server_aliases = aliases.get(
+            server.lower(),
+            {},
         )
 
-        storage = self._get_registry_storage()
+        candidates = server_aliases.get(
+            requested.lower(),
+            [],
+        )
 
-        if isinstance(storage, dict):
+        for candidate in candidates:
 
-            for key in storage.keys():
+            normalized_candidate = (
+                self._normalize_tool_name(
+                    candidate
+                )
+            )
+
+            for name in registered:
 
                 if (
-                    isinstance(key, str)
-                    and key.lower() == qualified
+                    self._normalize_tool_name(name)
+                    == normalized_candidate
                 ):
 
-                    if "." in key:
-                        return key.split(
-                            ".",
-                            1,
-                        )[1]
+                    print(
+                        "[MCP] Alias resolved:"
+                        f" {server}.{requested}"
+                        f" -> {server}.{name}"
+                    )
+
+                    return name
+
+        # --------------------------------------------------------
+        # Partial matching
+        # --------------------------------------------------------
+
+        for name in registered:
+
+            normalized_name = (
+                self._normalize_tool_name(
+                    name
+                )
+            )
+
+            if normalized and (
+                normalized in normalized_name
+                or normalized_name in normalized
+            ):
+
+                print(
+                    "[MCP] Partial tool match:"
+                    f" {requested} -> {name}"
+                )
+
+                return name
 
         available = ", ".join(
             registered
         )
 
-        if available:
-
-            raise RuntimeError(
-                f"Tool not found: "
-                f"{server}.{requested}. "
-                f"Available {server} tools: "
-                f"{available}"
-            )
-
         raise RuntimeError(
             f"Tool not found: "
             f"{server}.{requested}. "
-            f"No tools are registered for {server}."
+            f"Available tools: {available}"
         )
 
     # ============================================================
@@ -842,7 +1112,7 @@ class JarvisEngine:
         self,
         server_name: str,
         tool_name: str,
-        arguments: dict | None = None,
+        arguments: dict[str, Any] | None = None,
         timeout: float = MCP_TOOL_TIMEOUT,
     ):
 
@@ -866,21 +1136,9 @@ class JarvisEngine:
             )
         )
 
-        lifecycle = (
-            self._mcp_lifecycle_future
-        )
-
-        if (
-            lifecycle is not None
-            and lifecycle.done()
-        ):
-
-            raise RuntimeError(
-                "MCP lifecycle is no longer running."
-            )
-
+        print()
         print(
-            "[MCP] Calling:"
+            "[MCP] Executing:"
             f" {server_name}.{resolved}"
         )
 
@@ -889,10 +1147,12 @@ class JarvisEngine:
             f" {arguments}"
         )
 
-        coroutine = self.mcp_registry.call_tool(
-            server_name,
-            resolved,
-            arguments,
+        coroutine = (
+            self.mcp_registry.call_tool(
+                server_name,
+                resolved,
+                arguments,
+            )
         )
 
         future = (
@@ -917,8 +1177,14 @@ class JarvisEngine:
                 f"{timeout} seconds."
             )
 
+        except Exception:
+
+            future.cancel()
+
+            raise
+
     # ============================================================
-    # MCP RESULT
+    # FORMAT MCP RESULT
     # ============================================================
 
     @staticmethod
@@ -946,8 +1212,6 @@ class JarvisEngine:
 
         return "\n".join(texts)
 
-    # ------------------------------------------------------------
-
     @classmethod
     def format_mcp_result(
         cls,
@@ -966,34 +1230,29 @@ class JarvisEngine:
             False,
         ):
 
-            content = getattr(
-                result,
-                "content",
-                None,
-            )
-
             text = (
                 cls._extract_text_from_content(
-                    content
+                    getattr(
+                        result,
+                        "content",
+                        None,
+                    )
                 )
             )
 
-            if text:
-                return text
-
             return (
-                "The MCP tool returned an error."
+                text
+                if text
+                else "The MCP tool returned an error."
             )
-
-        content = getattr(
-            result,
-            "content",
-            None,
-        )
 
         text = (
             cls._extract_text_from_content(
-                content
+                getattr(
+                    result,
+                    "content",
+                    None,
+                )
             )
         )
 
@@ -1012,7 +1271,7 @@ class JarvisEngine:
         return str(result)
 
     # ============================================================
-    # GMAIL PARSING
+    # GMAIL PARSER
     # ============================================================
 
     @classmethod
@@ -1085,30 +1344,7 @@ class JarvisEngine:
                 }
             )
 
-        if not messages:
-
-            ids = re.findall(
-                r"(?:^|\n)\s*ID:\s*([^\s\n]+)",
-                text,
-                re.IGNORECASE,
-            )
-
-            for message_id in ids:
-
-                messages.append(
-                    {
-                        "id": message_id.strip(),
-                        "subject": "",
-                        "from": "",
-                        "date": "",
-                    }
-                )
-
         return messages
-
-    # ============================================================
-    # GMAIL HELPERS
-    # ============================================================
 
     @classmethod
     def _extract_first_gmail_message_id(
@@ -1127,8 +1363,6 @@ class JarvisEngine:
 
         return messages[0]["id"]
 
-    # ------------------------------------------------------------
-
     @staticmethod
     def _extract_sender_name(
         sender: str,
@@ -1137,19 +1371,15 @@ class JarvisEngine:
         if not sender:
             return "Unknown sender"
 
-        sender = sender.strip()
-
         match = re.match(
             r'^"?([^"<]+?)"?\s*<[^>]+>$',
-            sender,
+            sender.strip(),
         )
 
         if match:
             return match.group(1).strip()
 
-        return sender
-
-    # ------------------------------------------------------------
+        return sender.strip()
 
     @classmethod
     def _extract_unique_senders(
@@ -1184,8 +1414,6 @@ class JarvisEngine:
             senders.append(sender)
 
         return senders
-
-    # ------------------------------------------------------------
 
     @classmethod
     def _summarize_gmail_inbox(
@@ -1271,86 +1499,6 @@ class JarvisEngine:
         return "\n".join(lines)
 
     # ============================================================
-    # GMAIL TODAY
-    # ============================================================
-
-    def _handle_gmail_today_action(
-        self,
-        result,
-        action,
-    ):
-
-        messages = (
-            self._extract_gmail_messages(
-                result
-            )
-        )
-
-        if action == "count_today":
-
-            count = len(messages)
-
-            if count == 0:
-                response = (
-                    "You received no emails today."
-                )
-
-            elif count == 1:
-                response = (
-                    "You received 1 email today."
-                )
-
-            else:
-                response = (
-                    f"You received {count} "
-                    "emails today."
-                )
-
-            self._print_response(
-                response
-            )
-
-            return response
-
-        if action == "senders_today":
-
-            senders = (
-                self._extract_unique_senders(
-                    result
-                )
-            )
-
-            if not senders:
-
-                response = (
-                    "You haven't received any "
-                    "emails today."
-                )
-
-            elif len(senders) == 1:
-
-                response = (
-                    f"Today's email was from "
-                    f"{senders[0]}."
-                )
-
-            else:
-
-                response = (
-                    "Today's emails were from "
-                    + ", ".join(senders)
-                    + "."
-                )
-
-            self._print_response(
-                response
-            )
-
-            return response
-
-        return None
-
-    # ============================================================
     # GMAIL READ
     # ============================================================
 
@@ -1377,11 +1525,6 @@ class JarvisEngine:
 
             return response
 
-        print(
-            "[GMAIL] Reading:"
-            f" {message_id}"
-        )
-
         try:
 
             result = self.execute_mcp_tool(
@@ -1395,8 +1538,8 @@ class JarvisEngine:
         except Exception as error:
 
             response = (
-                "I found the email, but I "
-                f"couldn't read it: {error}"
+                "I found the email, but "
+                f"I couldn't read it: {error}"
             )
 
             self._print_response(
@@ -1408,6 +1551,85 @@ class JarvisEngine:
         response = self.format_mcp_result(
             result
         )
+
+        self._print_response(
+            response
+        )
+
+        return response
+
+    # ============================================================
+    # GMAIL COUNT / SENDERS
+    #
+    # FIX: new helpers to support the "count" and "senders"
+    # jarvis_action values now produced by IntentParser for
+    # combined queries like "how many unread emails did we get
+    # today" - previously only "read_first_result" and
+    # "summarize_results"/"summarize_inbox" were handled here.
+    # ============================================================
+
+    def _handle_gmail_count(
+        self,
+        result,
+        label: str | None,
+    ):
+
+        messages = self._extract_gmail_messages(
+            result
+        )
+
+        count = len(messages)
+
+        label_phrase = (
+            f" {label}" if label else ""
+        )
+
+        if count == 0:
+
+            response = (
+                f"You have no emails{label_phrase}."
+            )
+
+        elif count == 1:
+
+            response = (
+                f"You have 1 email{label_phrase}."
+            )
+
+        else:
+
+            response = (
+                f"You have {count} emails{label_phrase}."
+            )
+
+        self._print_response(
+            response
+        )
+
+        return response
+
+    def _handle_gmail_senders(
+        self,
+        result,
+    ):
+
+        senders = self._extract_unique_senders(
+            result
+        )
+
+        if senders:
+
+            response = (
+                "Your recent emails are from "
+                + ", ".join(senders)
+                + "."
+            )
+
+        else:
+
+            response = (
+                "I couldn't find any email senders."
+            )
 
         self._print_response(
             response
@@ -1453,8 +1675,6 @@ class JarvisEngine:
 
         return None
 
-    # ------------------------------------------------------------
-
     @staticmethod
     def _spotify_track_uri(
         track_id,
@@ -1465,7 +1685,7 @@ class JarvisEngine:
         )
 
     # ============================================================
-    # COMMANDS
+    # COMMAND ROUTER
     # ============================================================
 
     def load_commands(self):
@@ -1475,9 +1695,8 @@ class JarvisEngine:
         )
 
         if self.provider_manager is None:
-
             raise RuntimeError(
-                "ProviderManager must be initialized."
+                "ProviderManager unavailable."
             )
 
         self.command_router = CommandRouter(
@@ -1496,7 +1715,9 @@ class JarvisEngine:
     def initialize_voice(self):
 
         print()
-        print("[VOICE] Initializing voice system...")
+        print(
+            "[VOICE] Initializing voice system..."
+        )
         print()
 
         microphone = MicrophoneManager()
@@ -1651,23 +1872,28 @@ class JarvisEngine:
         )
 
         print(
-            "[MCP] MCP automation: READY"
+            "[MCP] Automation: READY"
         )
 
         print(
-            "[MCP] Spotify: READY"
+            "[MCP] Spotify:"
+            f" {'READY' if self._server_ready('spotify') else 'OFFLINE'}"
         )
 
         print(
-            "[MCP] Gmail: READY"
+            "[MCP] Gmail:"
+            f" {'READY' if self._server_ready('gmail') else 'OFFLINE'}"
         )
+
+        print(
+            "[MCP] Web Search:"
+            f" {'READY' if self._server_ready('web') else 'OFFLINE'}"
+        )
+
+        print()
 
         print(
             "[VOICE] Voice input: READY"
-        )
-
-        print(
-            "[VAD] Voice detection: READY"
         )
 
         print(
@@ -1718,13 +1944,14 @@ class JarvisEngine:
         print("=" * 60)
 
         # --------------------------------------------------------
-        # Shutdown
+        # EXIT
         # --------------------------------------------------------
 
         if message.lower() in (
             "exit",
             "quit",
             "shutdown jarvis",
+            "goodbye jarvis",
         ):
 
             print(
@@ -1736,7 +1963,7 @@ class JarvisEngine:
             return None
 
         # --------------------------------------------------------
-        # Intent
+        # INTENT
         # --------------------------------------------------------
 
         intent = self.intent_parser.parse(
@@ -1748,7 +1975,11 @@ class JarvisEngine:
             f" {intent.intent}"
         )
 
-        if intent.entities:
+        if getattr(
+            intent,
+            "entities",
+            None,
+        ):
 
             print(
                 "[ENTITIES]"
@@ -1756,7 +1987,7 @@ class JarvisEngine:
             )
 
         # --------------------------------------------------------
-        # Direct MCP
+        # DIRECT MCP
         # --------------------------------------------------------
 
         if intent.intent == "mcp_tool":
@@ -1767,7 +1998,7 @@ class JarvisEngine:
                 )
             )
 
-            if request is not None:
+            if request:
 
                 return (
                     self.handle_mcp_tool_request(
@@ -1776,7 +2007,7 @@ class JarvisEngine:
                 )
 
         # --------------------------------------------------------
-        # Command router
+        # COMMAND ROUTER
         # --------------------------------------------------------
 
         if self.command_router is None:
@@ -1793,7 +2024,10 @@ class JarvisEngine:
 
         if (
             handled
-            and isinstance(response, dict)
+            and isinstance(
+                response,
+                dict,
+            )
             and response.get("type")
             == "mcp_tool_call"
         ):
@@ -1813,10 +2047,16 @@ class JarvisEngine:
             return response
 
         # --------------------------------------------------------
-        # AI
+        # AI FALLBACK
         # --------------------------------------------------------
 
         try:
+
+            if self.provider_manager is None:
+
+                raise RuntimeError(
+                    "ProviderManager unavailable."
+                )
 
             memory_context = (
                 self.command_router
@@ -1825,15 +2065,9 @@ class JarvisEngine:
                 )
             )
 
-            if self.provider_manager is None:
-
-                raise RuntimeError(
-                    "ProviderManager is not initialized."
-                )
-
             print(
-                "[PROVIDER] Processing with "
-                f"{self.provider_manager.get_provider_name()}..."
+                "[PROVIDER] Processing with"
+                f" {self.provider_manager.get_provider_name()}..."
             )
 
             reply = self.provider_manager.chat(
@@ -1854,7 +2088,16 @@ class JarvisEngine:
                 f" {error}"
             )
 
-            return None
+            response = (
+                "I encountered an error while "
+                f"processing that request: {error}"
+            )
+
+            self._print_response(
+                response
+            )
+
+            return response
 
     # ============================================================
     # BUILD MCP REQUEST
@@ -1875,6 +2118,7 @@ class JarvisEngine:
             entities,
             dict,
         ):
+
             return None
 
         server = (
@@ -1900,6 +2144,7 @@ class JarvisEngine:
             arguments,
             dict,
         ):
+
             arguments = {}
 
         return {
@@ -1918,6 +2163,21 @@ class JarvisEngine:
         request,
     ):
 
+        if not isinstance(
+            request,
+            dict,
+        ):
+
+            response = (
+                "[MCP] Invalid MCP request."
+            )
+
+            self._print_response(
+                response
+            )
+
+            return response
+
         server_name = request.get(
             "server"
         )
@@ -1935,12 +2195,13 @@ class JarvisEngine:
             arguments,
             dict,
         ):
+
             arguments = {}
 
         if not server_name:
 
             response = (
-                "[MCP] No MCP server was specified."
+                "[MCP] No MCP server specified."
             )
 
             self._print_response(
@@ -1952,7 +2213,7 @@ class JarvisEngine:
         if not tool_name:
 
             response = (
-                "[MCP] No MCP tool was specified."
+                "[MCP] No MCP tool specified."
             )
 
             self._print_response(
@@ -1961,23 +2222,12 @@ class JarvisEngine:
 
             return response
 
-        print()
-        print("[MCP] Executing tool")
-        print(
-            "[MCP] Server:"
-            f" {server_name}"
-        )
-        print(
-            "[MCP] Requested tool:"
-            f" {tool_name}"
-        )
-        print(
-            "[MCP] Arguments:"
-            f" {arguments}"
-        )
-
         jarvis_action = arguments.get(
             "_jarvis_action"
+        )
+
+        jarvis_label = arguments.get(
+            "_jarvis_label"
         )
 
         clean_arguments = dict(
@@ -1987,6 +2237,27 @@ class JarvisEngine:
         clean_arguments.pop(
             "_jarvis_action",
             None,
+        )
+
+        clean_arguments.pop(
+            "_jarvis_label",
+            None,
+        )
+
+        print()
+        print(
+            "[MCP] Server:"
+            f" {server_name}"
+        )
+
+        print(
+            "[MCP] Requested tool:"
+            f" {tool_name}"
+        )
+
+        print(
+            "[MCP] Arguments:"
+            f" {clean_arguments}"
         )
 
         # --------------------------------------------------------
@@ -2047,18 +2318,18 @@ class JarvisEngine:
 
             return response
 
-        print(
-            "[MCP] Tool execution successful."
-        )
-
         # ========================================================
-        # Gmail
+        # GMAIL
         # ========================================================
 
         if (
             server_name.lower() == "gmail"
-            and resolved_tool.lower()
-            == "search_emails"
+            and self._normalize_tool_name(
+                resolved_tool
+            )
+            == self._normalize_tool_name(
+                "search_emails"
+            )
         ):
 
             if jarvis_action == "read_first_result":
@@ -2066,18 +2337,6 @@ class JarvisEngine:
                 return (
                     self._handle_gmail_read_first_result(
                         result
-                    )
-                )
-
-            if jarvis_action in (
-                "count_today",
-                "senders_today",
-            ):
-
-                return (
-                    self._handle_gmail_today_action(
-                        result,
-                        jarvis_action,
                     )
                 )
 
@@ -2098,58 +2357,64 @@ class JarvisEngine:
 
                 return response
 
-            if jarvis_action == "summarize_senders":
+            if jarvis_action in (
+                "summarize_senders",
+                "senders",
+            ):
 
-                senders = (
-                    self._extract_unique_senders(
-                        result
-                    )
+                return self._handle_gmail_senders(
+                    result
                 )
 
-                if not senders:
+            if jarvis_action == "count":
 
-                    response = (
-                        "I couldn't find any "
-                        "email senders."
-                    )
-
-                else:
-
-                    response = (
-                        "Your recent emails are from "
-                        + ", ".join(senders)
-                        + "."
-                    )
-
-                self._print_response(
-                    response
+                return self._handle_gmail_count(
+                    result,
+                    jarvis_label,
                 )
-
-                return response
 
         # ========================================================
-        # Spotify
+        # SPOTIFY
         # ========================================================
 
         if (
             server_name.lower() == "spotify"
-            and resolved_tool.lower()
-            == "searchspotify"
-            and jarvis_action in (
-                "play_first_result",
-                "queue_first_result",
+            and self._normalize_tool_name(
+                resolved_tool
+            )
+            == self._normalize_tool_name(
+                "searchSpotify"
             )
         ):
 
-            return (
-                self._handle_spotify_search_action(
-                    result,
-                    jarvis_action,
+            if jarvis_action in (
+                "play_first_result",
+                "queue_first_result",
+            ):
+
+                return (
+                    self._handle_spotify_search_action(
+                        result,
+                        jarvis_action,
+                    )
                 )
+
+        # ========================================================
+        # WEB
+        # ========================================================
+
+        if server_name.lower() in (
+            "web",
+            "tavily",
+        ):
+
+            return self._handle_web_result(
+                result,
+                resolved_tool,
             )
 
         # ========================================================
-        # Normal MCP result
+        # NORMAL RESULT
         # ========================================================
 
         response = self.format_mcp_result(
@@ -2163,7 +2428,39 @@ class JarvisEngine:
         return response
 
     # ============================================================
-    # SPOTIFY MULTI-STEP
+    # WEB RESULT
+    # ============================================================
+
+    def _handle_web_result(
+        self,
+        result,
+        tool_name,
+    ):
+
+        response = self.format_mcp_result(
+            result
+        )
+
+        if not response:
+
+            response = (
+                "The web service returned no content."
+            )
+
+        print()
+        print(
+            "[WEB] Tool:"
+            f" {tool_name}"
+        )
+
+        self._print_response(
+            response
+        )
+
+        return response
+
+    # ============================================================
+    # SPOTIFY MULTI STEP
     # ============================================================
 
     def _handle_spotify_search_action(
@@ -2244,12 +2541,7 @@ class JarvisEngine:
             result
         )
 
-        if (
-            not response
-            or response.startswith(
-                "The MCP tool returned"
-            )
-        ):
+        if not response:
 
             if action == "play_first_result":
 
@@ -2305,9 +2597,38 @@ class JarvisEngine:
         print("================================")
         print()
 
-        print("Speak to JARVIS.")
-        print("Say 'exit' or 'quit' to stop.")
-        print("Press Ctrl+C to stop.")
+        print(
+            "JARVIS is listening."
+        )
+
+        print(
+            "Try:"
+        )
+
+        print(
+            "  Search the web for today's AI news."
+        )
+
+        print(
+            "  Search the internet for NVIDIA news."
+        )
+
+        print(
+            "  Read this webpage: https://example.com"
+        )
+
+        print(
+            "  Search my emails for unread messages."
+        )
+
+        print(
+            "  Play Drake on Spotify."
+        )
+
+        print(
+            "Say 'exit' or 'quit' to stop."
+        )
+
         print()
 
         self.running = True
@@ -2335,7 +2656,7 @@ class JarvisEngine:
         except KeyboardInterrupt:
 
             print(
-                "[ENGINE] Keyboard interrupt received."
+                "[ENGINE] Keyboard interrupt."
             )
 
         except Exception as error:
@@ -2391,7 +2712,7 @@ class JarvisEngine:
             return
 
         print(
-            "[MCP] Shutting down MCP system..."
+            "[MCP] Shutting down..."
         )
 
         shutdown_event = (
@@ -2467,15 +2788,11 @@ class JarvisEngine:
         self._mcp_initialization_error = None
 
         print(
-            "[MCP] Async event loop stopped."
-        )
-
-        print(
             "[MCP] MCP system stopped."
         )
 
     # ============================================================
-    # TEXT LOOP
+    # TEXT MODE
     # ============================================================
 
     def chat_loop(self):
@@ -2515,3 +2832,36 @@ class JarvisEngine:
             self.running = False
 
             self.shutdown_mcp()
+
+
+# ================================================================
+# OPTIONAL DIRECT ENTRY POINT
+# ================================================================
+
+if __name__ == "__main__":
+
+    engine = JarvisEngine()
+
+    try:
+
+        engine.start()
+
+    except KeyboardInterrupt:
+
+        print(
+            "\n[JARVIS] Interrupted."
+        )
+
+    except Exception as error:
+
+        print(
+            f"\n[JARVIS] Fatal error: {error}"
+        )
+
+    finally:
+
+        try:
+            engine.shutdown_mcp()
+
+        except Exception:
+            pass

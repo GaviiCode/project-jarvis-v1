@@ -26,9 +26,21 @@ from providers.provider_manager import ProviderManager
 from brain.intent_parser import IntentParser
 from commands.command_router import CommandRouter
 
+# ============================================================
+# FIX: VoiceAssistant previously only imported and connected
+# to the Spotify MCP server. Gmail and the Tavily/web server
+# were never part of this file's MCP lifecycle at all, even
+# though this class (not JarvisEngine) is what the FastAPI
+# backend (api/server.py) actually uses for every /chat and
+# /voice/process request. That is the real reason only Spotify
+# ever worked - Gmail and Web were simply never attempted here.
+# ============================================================
+
 from automation.mcp.manager import (
     MCPManager,
     create_spotify_config,
+    create_gmail_config,
+    create_tavily_config,
 )
 
 from automation.mcp.tool_registry import (
@@ -64,7 +76,7 @@ class VoiceAssistant:
         │     ↓                                       │
         │ MCPManager                                  │
         │     ↓                                       │
-        │ Spotify MCP                                 │
+        │ Spotify / Gmail / Web MCP                   │
         │                                             │
         └─────────────────────────────────────────────┘
             ↓
@@ -98,10 +110,9 @@ class VoiceAssistant:
         MCPToolRegistry, running on a dedicated asyncio
         event-loop thread, exactly like JarvisEngine does.
 
-        This means Spotify (and any other connected MCP
-        server) is available both through the FastAPI
-        text/voice endpoints, since they both route through
-        this class.
+        This means Spotify, Gmail, and Web (Tavily) are all
+        available through the FastAPI text/voice endpoints,
+        since they both route through this class.
     """
 
     # ======================================================
@@ -147,6 +158,90 @@ class VoiceAssistant:
     # to launch Spotify, and how long to wait between polls.
     SPOTIFY_DEVICE_POLL_ATTEMPTS = 12
     SPOTIFY_DEVICE_POLL_DELAY = 2.0
+
+    # ======================================================
+    # CONTRACTION EXPANSION
+    #
+    # FIX: the Piper TTS engine mispronounces several common
+    # contractions when the apostrophe is passed through as-is
+    # ("you'd" -> "you dee", "I'll" -> "I L L") - it appears to
+    # fall back to spelling out the trailing letters instead of
+    # treating them as a word. Expanding contractions to their
+    # full form before synthesis sidesteps the issue entirely,
+    # since Piper pronounces "you would" and "I will" correctly.
+    # ======================================================
+
+    _CONTRACTIONS = {
+        "i'm": "i am",
+        "i've": "i have",
+        "i'll": "i will",
+        "i'd": "i would",
+        "you're": "you are",
+        "you've": "you have",
+        "you'll": "you will",
+        "you'd": "you would",
+        "he's": "he is",
+        "he'll": "he will",
+        "he'd": "he would",
+        "she's": "she is",
+        "she'll": "she will",
+        "she'd": "she would",
+        "it's": "it is",
+        "it'll": "it will",
+        "it'd": "it would",
+        "we're": "we are",
+        "we've": "we have",
+        "we'll": "we will",
+        "we'd": "we would",
+        "they're": "they are",
+        "they've": "they have",
+        "they'll": "they will",
+        "they'd": "they would",
+        "that's": "that is",
+        "that'll": "that will",
+        "there's": "there is",
+        "there'll": "there will",
+        "who's": "who is",
+        "who'll": "who will",
+        "what's": "what is",
+        "what'll": "what will",
+        "where's": "where is",
+        "when's": "when is",
+        "why's": "why is",
+        "how's": "how is",
+        "let's": "let us",
+        "don't": "do not",
+        "doesn't": "does not",
+        "didn't": "did not",
+        "can't": "cannot",
+        "couldn't": "could not",
+        "shouldn't": "should not",
+        "wouldn't": "would not",
+        "won't": "will not",
+        "isn't": "is not",
+        "aren't": "are not",
+        "wasn't": "was not",
+        "weren't": "were not",
+        "haven't": "have not",
+        "hasn't": "has not",
+        "hadn't": "had not",
+        "mustn't": "must not",
+        "mightn't": "might not",
+    }
+
+    _CONTRACTION_PATTERN = re.compile(
+        r"\b("
+        + "|".join(
+            re.escape(k)
+            for k in sorted(
+                _CONTRACTIONS,
+                key=len,
+                reverse=True,
+            )
+        )
+        + r")\b",
+        re.IGNORECASE,
+    )
 
     # ======================================================
     # INIT
@@ -408,13 +503,18 @@ class VoiceAssistant:
         except Exception as error:
 
             # --------------------------------------------------
-            # MCP/Spotify is treated as optional.
+            # MCP is treated as optional overall.
             #
-            # If it fails (Spotify server missing, auth issue,
-            # etc.) JARVIS still starts up and falls back to
-            # normal AI chat. mcp_registry stays None and
-            # CommandRouter.process_mcp() reports the tool
-            # system as unavailable instead of crashing.
+            # If the whole MCP subsystem fails to start (event
+            # loop failure, etc.) JARVIS still starts up and
+            # falls back to normal AI chat. mcp_registry stays
+            # None and CommandRouter.process_mcp() reports the
+            # tool system as unavailable instead of crashing.
+            #
+            # Individual server failures (Spotify/Gmail/Web) are
+            # handled separately inside _connect_mcp_servers()
+            # below, so one bad server doesn't trigger this
+            # outer fallback and take down the other two.
             # --------------------------------------------------
 
             print()
@@ -786,45 +886,164 @@ class VoiceAssistant:
     async def _connect_mcp_servers(self):
         """
         Connect configured MCP servers and discover tools.
+
+        FIX: this previously only connected Spotify. Gmail and
+        the Tavily/web server were never attempted here at all,
+        even though this method (via VoiceAssistant) is what the
+        live FastAPI backend actually uses. Each server is now
+        connected in its own try/except, mirroring
+        JarvisEngine._connect_mcp_servers(), so a failure in one
+        server (e.g. Gmail OAuth not set up yet) can't prevent
+        the others from connecting.
         """
 
         # --------------------------------------------------------
-        # Spotify
+        # SPOTIFY
         # --------------------------------------------------------
 
-        print(
-            "[MCP] Connecting to Spotify..."
-        )
-
-        await self.mcp_manager.connect_server(
-            create_spotify_config()
-        )
-
-        print(
-            "[MCP] Spotify connected."
-        )
-
-        # --------------------------------------------------------
-        # Discover tools
-        # --------------------------------------------------------
-
-        print(
-            "[MCP] Discovering Spotify tools..."
-        )
-
-        tools = await self.mcp_registry.discover_server(
-            "spotify"
-        )
-
-        print(
-            f"[MCP] Registered {len(tools)} Spotify tools."
-        )
-
-        for tool in tools:
+        try:
 
             print(
-                f"[MCP]   - "
-                f"{tool.server_name}.{tool.name}"
+                "[MCP] Connecting to Spotify..."
+            )
+
+            await self.mcp_manager.connect_server(
+                create_spotify_config()
+            )
+
+            print(
+                "[MCP] Spotify connected."
+            )
+
+            print(
+                "[MCP] Discovering Spotify tools..."
+            )
+
+            tools = await self.mcp_registry.discover_server(
+                "spotify"
+            )
+
+            print(
+                f"[MCP] Registered {len(tools)} Spotify tools."
+            )
+
+            for tool in tools:
+
+                print(
+                    f"[MCP]   - "
+                    f"{tool.server_name}.{tool.name}"
+                )
+
+        except Exception as error:
+
+            print()
+            print(
+                "[MCP] Spotify unavailable: "
+                f"{error}"
+            )
+
+            print(
+                "[MCP] JARVIS will continue without Spotify."
+            )
+
+        # --------------------------------------------------------
+        # GMAIL
+        # --------------------------------------------------------
+
+        try:
+
+            print()
+            print(
+                "[MCP] Connecting to Gmail..."
+            )
+
+            await self.mcp_manager.connect_server(
+                create_gmail_config()
+            )
+
+            print(
+                "[MCP] Gmail connected."
+            )
+
+            print(
+                "[MCP] Discovering Gmail tools..."
+            )
+
+            tools = await self.mcp_registry.discover_server(
+                "gmail"
+            )
+
+            print(
+                f"[MCP] Registered {len(tools)} Gmail tools."
+            )
+
+            for tool in tools:
+
+                print(
+                    f"[MCP]   - "
+                    f"{tool.server_name}.{tool.name}"
+                )
+
+        except Exception as error:
+
+            print()
+            print(
+                "[MCP] Gmail unavailable: "
+                f"{error}"
+            )
+
+            print(
+                "[MCP] JARVIS will continue without Gmail."
+            )
+
+        # --------------------------------------------------------
+        # WEB (TAVILY)
+        # --------------------------------------------------------
+
+        try:
+
+            print()
+            print(
+                "[MCP] Connecting to Web (Tavily)..."
+            )
+
+            await self.mcp_manager.connect_server(
+                create_tavily_config()
+            )
+
+            print(
+                "[MCP] Web connected."
+            )
+
+            print(
+                "[MCP] Discovering Web tools..."
+            )
+
+            tools = await self.mcp_registry.discover_server(
+                "web"
+            )
+
+            print(
+                f"[MCP] Registered {len(tools)} Web tools."
+            )
+
+            for tool in tools:
+
+                print(
+                    f"[MCP]   - "
+                    f"{tool.server_name}.{tool.name}"
+                )
+
+        except Exception as error:
+
+            print()
+            print(
+                "[MCP] Web server unavailable: "
+                f"{error}"
+            )
+
+            print(
+                "[MCP] JARVIS will continue without web access."
             )
 
         print()
@@ -1015,6 +1234,359 @@ class VoiceAssistant:
         return str(
             result
         )
+
+    # ======================================================
+    # GMAIL RESULT HELPERS
+    #
+    # FIX: this entire block was previously missing from
+    # VoiceAssistant. engine.py had this Gmail-specific
+    # response processing, but engine.py is not the live
+    # entry point - api/server.py + VoiceAssistant is. As a
+    # result every Gmail action (read latest, count, who
+    # emailed, etc.) fell through to the generic "speak the
+    # raw MCP result" path, which is why JARVIS spoke raw
+    # "ID: ... Subject: ... From: ... Date: ..." text out
+    # loud instead of a real answer. Ported from engine.py
+    # and adapted to speak through _speak_and_finish()
+    # instead of printing via _print_response().
+    # ======================================================
+
+    @classmethod
+    def _extract_gmail_messages(
+        cls,
+        result,
+    ) -> list[dict]:
+
+        text = cls.format_mcp_result(
+            result
+        )
+
+        if not text:
+            return []
+
+        messages = []
+
+        blocks = re.split(
+            r"\n\s*\n",
+            text.strip(),
+        )
+
+        for block in blocks:
+
+            id_match = re.search(
+                r"^\s*ID:\s*(.+)$",
+                block,
+                re.MULTILINE | re.IGNORECASE,
+            )
+
+            if not id_match:
+                continue
+
+            subject_match = re.search(
+                r"^\s*Subject:\s*(.*)$",
+                block,
+                re.MULTILINE | re.IGNORECASE,
+            )
+
+            sender_match = re.search(
+                r"^\s*From:\s*(.*)$",
+                block,
+                re.MULTILINE | re.IGNORECASE,
+            )
+
+            date_match = re.search(
+                r"^\s*Date:\s*(.*)$",
+                block,
+                re.MULTILINE | re.IGNORECASE,
+            )
+
+            messages.append(
+                {
+                    "id": id_match.group(1).strip(),
+                    "subject": (
+                        subject_match.group(1).strip()
+                        if subject_match
+                        else ""
+                    ),
+                    "from": (
+                        sender_match.group(1).strip()
+                        if sender_match
+                        else ""
+                    ),
+                    "date": (
+                        date_match.group(1).strip()
+                        if date_match
+                        else ""
+                    ),
+                }
+            )
+
+        return messages
+
+    @classmethod
+    def _extract_first_gmail_message_id(
+        cls,
+        result,
+    ):
+
+        messages = cls._extract_gmail_messages(
+            result
+        )
+
+        if not messages:
+            return None
+
+        return messages[0]["id"]
+
+    @staticmethod
+    def _extract_sender_name(
+        sender: str,
+    ) -> str:
+
+        if not sender:
+            return "Unknown sender"
+
+        match = re.match(
+            r'^"?([^"<]+?)"?\s*<[^>]+>$',
+            sender.strip(),
+        )
+
+        if match:
+            return match.group(1).strip()
+
+        return sender.strip()
+
+    @classmethod
+    def _extract_unique_senders(
+        cls,
+        result,
+    ):
+
+        messages = cls._extract_gmail_messages(
+            result
+        )
+
+        senders = []
+        seen = set()
+
+        for message in messages:
+
+            sender = cls._extract_sender_name(
+                message.get("from", "")
+            )
+
+            key = sender.lower()
+
+            if key in seen:
+                continue
+
+            seen.add(key)
+            senders.append(sender)
+
+        return senders
+
+    @classmethod
+    def _summarize_gmail_inbox(
+        cls,
+        result,
+    ):
+
+        messages = cls._extract_gmail_messages(
+            result
+        )
+
+        if not messages:
+            return cls.format_mcp_result(
+                result
+            )
+
+        if len(messages) == 1:
+
+            message = messages[0]
+
+            sender = cls._extract_sender_name(
+                message.get("from", "")
+            )
+
+            subject = message.get(
+                "subject", ""
+            ).strip()
+
+            if subject:
+
+                return (
+                    "You have 1 email from "
+                    f"{sender}, with the subject "
+                    f"'{subject}'."
+                )
+
+            return (
+                f"You have 1 email from {sender}."
+            )
+
+        lines = [
+            f"You have {len(messages)} emails."
+        ]
+
+        for message in messages[:10]:
+
+            sender = cls._extract_sender_name(
+                message.get("from", "")
+            )
+
+            subject = message.get(
+                "subject", ""
+            ).strip()
+
+            if subject:
+
+                lines.append(
+                    f"- {sender}: {subject}"
+                )
+
+            else:
+
+                lines.append(
+                    f"- {sender}"
+                )
+
+        if len(messages) > 10:
+
+            lines.append(
+                f"- And {len(messages) - 10} more."
+            )
+
+        return "\n".join(lines)
+
+    def _handle_gmail_read_first_result(
+        self,
+        search_result,
+    ):
+
+        message_id = (
+            self._extract_first_gmail_message_id(
+                search_result
+            )
+        )
+
+        if not message_id:
+
+            response = (
+                "I couldn't find an email to read."
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        try:
+
+            result = self.execute_mcp_tool(
+                "gmail",
+                "read_email",
+                {
+                    "messageId": message_id
+                },
+            )
+
+        except Exception as error:
+
+            response = (
+                "I found the email, but "
+                f"I couldn't read it: {error}"
+            )
+
+            self._speak_and_finish(
+                response
+            )
+
+            return response
+
+        response = self.format_mcp_result(
+            result
+        )
+
+        self._speak_and_finish(
+            response
+        )
+
+        return response
+
+    def _handle_gmail_count(
+        self,
+        result,
+        label: str | None,
+    ):
+        """
+        Speak a plain count instead of dumping message details -
+        e.g. "You have 3 emails unread today." Falls back to a
+        generic phrasing when no label was supplied.
+        """
+
+        messages = self._extract_gmail_messages(
+            result
+        )
+
+        count = len(messages)
+
+        label_phrase = (
+            f" {label}" if label else ""
+        )
+
+        if count == 0:
+
+            response = (
+                f"You have no emails{label_phrase}."
+            )
+
+        elif count == 1:
+
+            response = (
+                f"You have 1 email{label_phrase}."
+            )
+
+        else:
+
+            response = (
+                f"You have {count} emails{label_phrase}."
+            )
+
+        self._speak_and_finish(
+            response
+        )
+
+        return response
+
+    def _handle_gmail_senders(
+        self,
+        result,
+    ):
+
+        senders = self._extract_unique_senders(
+            result
+        )
+
+        if senders:
+
+            response = (
+                "Your recent emails are from "
+                + ", ".join(senders)
+                + "."
+            )
+
+        else:
+
+            response = (
+                "I couldn't find any email senders."
+            )
+
+        self._speak_and_finish(
+            response
+        )
+
+        return response
 
     # ======================================================
     # MCP SEARCH RESULT HELPERS
@@ -1605,11 +2177,16 @@ class VoiceAssistant:
             "_jarvis_action"
         )
 
+        jarvis_label = arguments.get(
+            "_jarvis_label"
+        )
+
         # IMPORTANT:
         #
-        # _jarvis_action is JARVIS metadata.
+        # _jarvis_action / _jarvis_label are JARVIS metadata.
         #
-        # It must NEVER be sent to the actual Spotify MCP tool.
+        # They must NEVER be sent to the actual MCP tool
+        # (Spotify, Gmail, or otherwise).
 
         clean_arguments = dict(
             arguments
@@ -1617,6 +2194,11 @@ class VoiceAssistant:
 
         clean_arguments.pop(
             "_jarvis_action",
+            None,
+        )
+
+        clean_arguments.pop(
+            "_jarvis_label",
             None,
         )
 
@@ -1676,6 +2258,53 @@ class VoiceAssistant:
                     "query"
                 ),
             )
+
+        # ==================================================
+        # GMAIL ACTIONS
+        #
+        # FIX: previously missing entirely - every Gmail
+        # response fell through to the generic branch below
+        # and spoke the raw MCP result text.
+        # ==================================================
+
+        if (
+            server_name == "gmail"
+            and tool_name == "search_emails"
+        ):
+
+            if jarvis_action == "read_first_result":
+
+                return self._handle_gmail_read_first_result(
+                    result
+                )
+
+            if jarvis_action in (
+                "summarize_results",
+                "summarize_inbox",
+            ):
+
+                response = self._summarize_gmail_inbox(
+                    result
+                )
+
+                self._speak_and_finish(
+                    response
+                )
+
+                return response
+
+            if jarvis_action == "count":
+
+                return self._handle_gmail_count(
+                    result,
+                    jarvis_label,
+                )
+
+            if jarvis_action == "senders":
+
+                return self._handle_gmail_senders(
+                    result
+                )
 
         # ==================================================
         # NORMAL MCP RESPONSE
@@ -2492,6 +3121,24 @@ class VoiceAssistant:
 
         # --------------------------------------------------
         # PENDING AUDIO
+        #
+        # FIX: this used to only clear pending_audio without
+        # touching next_playback_id/playback_finished_id. The
+        # playback worker waits on
+        # "while next_playback_id not in pending_audio", so if
+        # we wipe pending_audio but leave next_playback_id
+        # pointing at a chunk ID that will now NEVER be
+        # produced (its synthesis was just discarded), the
+        # playback worker hangs forever waiting for it - and
+        # since _finish_tts_session() blocks the whole
+        # process()/voice_worker loop waiting on playback
+        # progress, this froze JARVIS completely after any
+        # interruption ("stop jarvis"), requiring a restart.
+        #
+        # Fast-forwarding both counters to next_speech_id (the
+        # next ID that WILL actually be used) keeps them in
+        # sync with reality instead of pointing at a chunk that
+        # no longer exists.
         # --------------------------------------------------
 
         with self.playback_condition:
@@ -2501,6 +3148,14 @@ class VoiceAssistant:
             )
 
             self.pending_audio.clear()
+
+            self.next_playback_id = (
+                self.next_speech_id
+            )
+
+            self.playback_finished_id = (
+                self.next_speech_id - 1
+            )
 
             self.playback_condition.notify_all()
 
@@ -2866,6 +3521,62 @@ class VoiceAssistant:
     # QUEUE SPEECH
     # ======================================================
 
+    @classmethod
+    def _expand_contractions(
+        cls,
+        text: str,
+    ) -> str:
+
+        # ----------------------------------------------------
+        # FIX: LLMs (Groq/Gemini/Ollama) almost always generate
+        # curly/typographic apostrophes ('  U+2019, sometimes
+        # '  U+2018) rather than the plain ASCII apostrophe (')
+        # used in _CONTRACTIONS/_CONTRACTION_PATTERN above. The
+        # previous version of this method never normalized that,
+        # so "you'd" as actually written by the model (with a
+        # curly apostrophe) silently failed to match the regex
+        # at all, and the mispronunciation this was supposed to
+        # fix never actually got touched. Normalizing both curly
+        # marks to a straight apostrophe before matching is what
+        # makes the expansion actually fire on real model output.
+        # ----------------------------------------------------
+
+        text = text.replace(
+            "\u2019",
+            "'",
+        )
+
+        text = text.replace(
+            "\u2018",
+            "'",
+        )
+
+        def _replace(match):
+
+            word = match.group(0)
+
+            expansion = cls._CONTRACTIONS.get(
+                word.lower()
+            )
+
+            if expansion is None:
+
+                return word
+
+            if word[:1].isupper():
+
+                expansion = (
+                    expansion[:1].upper()
+                    + expansion[1:]
+                )
+
+            return expansion
+
+        return cls._CONTRACTION_PATTERN.sub(
+            _replace,
+            text,
+        )
+
     def _queue_speech(
         self,
         text,
@@ -2880,6 +3591,10 @@ class VoiceAssistant:
         if not text:
 
             return None
+
+        text = self._expand_contractions(
+            text
+        )
 
         try:
 
@@ -3753,6 +4468,33 @@ class VoiceAssistant:
         self._queue_speech(
             text
         )
+
+    # ======================================================
+    # SPEAK AND WAIT
+    #
+    # FIX: this is what api/server.py's wake greeting should
+    # use instead of speak(). speak() only queues text for
+    # synthesis and returns immediately - it never waits for
+    # the audio to actually finish playing. The wake-word
+    # worker was calling speak() for the greeting, then
+    # immediately calling listen() for the user's next
+    # command while the greeting audio was often still mid-
+    # playback, so the microphone picked up JARVIS's own
+    # greeting (or its tail end) instead of - or on top of -
+    # the user's actual first command, causing it to be
+    # missed/garbled and requiring the user to repeat it.
+    # ======================================================
+
+    def speak_and_wait(
+        self,
+        text,
+    ):
+
+        self._queue_speech(
+            text
+        )
+
+        self._finish_tts_session()
 
     # ======================================================
     # RUN
