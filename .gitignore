@@ -15,3 +15,10 @@ venv/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local AI models
+models/tts/*.onnx
+models/tts/*.onnx.json
+# Local credentials and OAuth tokens
+credentials.json
+token.json

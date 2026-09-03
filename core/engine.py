@@ -64,11 +64,19 @@ class JarvisEngine:
                        +---- Tavily MCP
     """
 
+    # ============================================================
+    # TIMEOUTS
+    # ============================================================
+
     MCP_INIT_TIMEOUT = 90
     MCP_LOOP_START_TIMEOUT = 10
     MCP_TOOL_TIMEOUT = 90
     MCP_SHUTDOWN_TIMEOUT = 30
     MCP_THREAD_JOIN_TIMEOUT = 10
+
+    # ============================================================
+    # INIT
+    # ============================================================
 
     def __init__(self):
 
@@ -336,7 +344,6 @@ class JarvisEngine:
                 )
 
             try:
-
                 asyncio.set_event_loop(None)
 
             except Exception:
@@ -444,13 +451,6 @@ class JarvisEngine:
 
         # ========================================================
         # SPOTIFY
-        #
-        # FIX: this connection attempt is now isolated in its
-        # own try/except. Previously an unhandled exception here
-        # (e.g. from tool discovery) would propagate all the way
-        # up through _mcp_lifecycle() and fail MCP initialization
-        # entirely, meaning Gmail and Web were never even
-        # attempted.
         # ========================================================
 
         try:
@@ -475,10 +475,6 @@ class JarvisEngine:
 
         # ========================================================
         # GMAIL
-        #
-        # FIX: same isolation as Spotify above, so a Gmail
-        # connection/auth failure can't block Web (or anything
-        # started after it) from being attempted.
         # ========================================================
 
         try:
@@ -530,9 +526,7 @@ class JarvisEngine:
         # ========================================================
 
         print()
-        print(
-            "[MCP] Server status:"
-        )
+        print("[MCP] Server status:")
 
         print(
             "[MCP] Spotify:"
@@ -1560,12 +1554,6 @@ class JarvisEngine:
 
     # ============================================================
     # GMAIL COUNT / SENDERS
-    #
-    # FIX: new helpers to support the "count" and "senders"
-    # jarvis_action values now produced by IntentParser for
-    # combined queries like "how many unread emails did we get
-    # today" - previously only "read_first_result" and
-    # "summarize_results"/"summarize_inbox" were handled here.
     # ============================================================
 
     def _handle_gmail_count(
@@ -2469,6 +2457,10 @@ class JarvisEngine:
         action,
     ):
 
+        # --------------------------------------------------------
+        # Extract the actual Spotify track ID.
+        # --------------------------------------------------------
+
         track_id = (
             self._extract_first_spotify_track_id(
                 search_result
@@ -2488,11 +2480,15 @@ class JarvisEngine:
 
             return response
 
-        uri = (
-            self._spotify_track_uri(
-                track_id
-            )
+        print()
+        print(
+            "[SPOTIFY] Selected track ID:"
+            f" {track_id}"
         )
+
+        # --------------------------------------------------------
+        # Select tool
+        # --------------------------------------------------------
 
         if action == "play_first_result":
 
@@ -2514,14 +2510,68 @@ class JarvisEngine:
 
             return response
 
+        # --------------------------------------------------------
+        # IMPORTANT SPOTIFY FIX
+        #
+        # @jddoesdev/spotify-mcp-server@1.0.6
+        #
+        # The verified working playMusic format is:
+        #
+        # {
+        #     "type": "track",
+        #     "id": track_id,
+        # }
+        #
+        # The URI format:
+        #
+        # {
+        #     "uri": "spotify:track:..."
+        # }
+        #
+        # previously produced:
+        #
+        #     400 Non supported context uri
+        #
+        # Therefore playMusic MUST use type + id.
+        # --------------------------------------------------------
+
+        if action == "play_first_result":
+
+            spotify_arguments = {
+                "type": "track",
+                "id": track_id,
+            }
+
+        else:
+
+            # addToQueue uses the Spotify URI.
+            spotify_arguments = {
+                "uri": self._spotify_track_uri(
+                    track_id
+                )
+            }
+
+        print()
+        print(
+            "[SPOTIFY] Executing:"
+            f" spotify.{tool}"
+        )
+
+        print(
+            "[SPOTIFY] Arguments:"
+            f" {spotify_arguments}"
+        )
+
+        # --------------------------------------------------------
+        # Execute
+        # --------------------------------------------------------
+
         try:
 
             result = self.execute_mcp_tool(
                 "spotify",
                 tool,
-                {
-                    "uri": uri
-                },
+                spotify_arguments,
             )
 
         except Exception as error:
@@ -2536,6 +2586,10 @@ class JarvisEngine:
             )
 
             return response
+
+        # --------------------------------------------------------
+        # Format result
+        # --------------------------------------------------------
 
         response = self.format_mcp_result(
             result
@@ -2556,11 +2610,145 @@ class JarvisEngine:
                     "to your queue."
                 )
 
+        # --------------------------------------------------------
+        # Playback verification
+        #
+        # We verify playMusic by checking getNowPlaying.
+        # This prevents JARVIS from claiming success merely
+        # because the MCP server returned a success message.
+        # --------------------------------------------------------
+
+        if action == "play_first_result":
+
+            try:
+
+                import time
+
+                time.sleep(1.0)
+
+                now_playing = (
+                    self.execute_mcp_tool(
+                        "spotify",
+                        "getNowPlaying",
+                        {},
+                    )
+                )
+
+                now_playing_text = (
+                    self.format_mcp_result(
+                        now_playing
+                    )
+                )
+
+                actual_track_id = (
+                    self._extract_now_playing_track_id(
+                        now_playing
+                    )
+                )
+
+                if (
+                    actual_track_id
+                    and actual_track_id.lower()
+                    == track_id.lower()
+                ):
+
+                    response = (
+                        "Now playing the requested "
+                        "track on Spotify."
+                    )
+
+                elif actual_track_id:
+
+                    response = (
+                        "Spotify accepted the playback "
+                        "command, but a different track "
+                        "is currently playing."
+                    )
+
+                    print()
+                    print(
+                        "[SPOTIFY] WARNING:"
+                        " Requested track ID:"
+                        f" {track_id}"
+                    )
+
+                    print(
+                        "[SPOTIFY] Actual track ID:"
+                        f" {actual_track_id}"
+                    )
+
+                    print(
+                        "[SPOTIFY] Now playing:"
+                        f" {now_playing_text}"
+                    )
+
+                else:
+
+                    response = (
+                        "Spotify accepted the playback "
+                        "command, but I couldn't verify "
+                        "the active track."
+                    )
+
+            except Exception as error:
+
+                print(
+                    "[SPOTIFY] Playback verification "
+                    f"failed: {error}"
+                )
+
+                # Do not turn a successful play command
+                # into a hard failure merely because
+                # verification failed.
+
+                response = (
+                    "Spotify accepted the playback "
+                    "command."
+                )
+
         self._print_response(
             response
         )
 
         return response
+
+    # ============================================================
+    # SPOTIFY NOW PLAYING ID
+    # ============================================================
+
+    @staticmethod
+    def _extract_now_playing_track_id(
+        result,
+    ):
+
+        text = (
+            JarvisEngine.format_mcp_result(
+                result
+            )
+        )
+
+        if not text:
+            return None
+
+        match = re.search(
+            r"\*\*ID\*\*:\s*([A-Za-z0-9]+)",
+            text,
+            re.IGNORECASE,
+        )
+
+        if match:
+            return match.group(1)
+
+        match = re.search(
+            r"\bID:\s*([A-Za-z0-9]+)",
+            text,
+            re.IGNORECASE,
+        )
+
+        if match:
+            return match.group(1)
+
+        return None
 
     # ============================================================
     # VOICE COMMAND
@@ -2673,6 +2861,7 @@ class JarvisEngine:
             if self.voice_engine:
 
                 try:
+
                     self.voice_engine.stop()
 
                 except Exception as error:

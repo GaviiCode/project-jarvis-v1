@@ -2434,7 +2434,8 @@ class VoiceAssistant:
             next_tool = "playMusic"
 
             next_arguments = {
-                "uri": track_uri
+                "type": "track",
+                "id": track_id,
             }
 
             print()

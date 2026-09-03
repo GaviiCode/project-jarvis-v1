@@ -207,6 +207,76 @@ except Exception as error:
 
 
 # ============================================================
+# AUTO-START VOICE WORKER
+#
+# FIX (new): JARVIS should already be listening and should have
+# already spoken its opening greeting the moment the backend
+# finishes starting - it should not depend on an external
+# POST /voice/wake call (like the one start_jarvis.bat sends)
+# to become active. Setting pending_wake_event before the worker
+# thread starts means voice_worker() wakes itself and speaks the
+# greeting immediately as its very first action, with zero
+# manual/API/curl trigger required.
+#
+# This is registered as a FastAPI startup event (rather than run
+# directly here) because voice_worker() itself isn't defined
+# until later in this file - a startup event only fires after
+# the ENTIRE module, including voice_worker(), has finished
+# loading, so the function is guaranteed to exist by the time
+# this runs. Calling it directly at this point in the file would
+# fail with a NameError.
+#
+# This makes start_jarvis.bat's POST /voice/wake step redundant,
+# though harmless to leave in place - by the time it fires,
+# JARVIS will already be awake, and the endpoint already handles
+# that case cleanly (it just reports the current state).
+# ============================================================
+
+@app.on_event("startup")
+def _auto_start_voice_worker():
+
+    global voice_thread
+
+    if not voice_available:
+
+        print(
+            "[VOICE] Skipping auto-start - "
+            "voice system is unavailable."
+        )
+
+        return
+
+    with voice_lock:
+
+        already_running = (
+            voice_thread is not None
+            and voice_thread.is_alive()
+        )
+
+    if already_running:
+
+        return
+
+    pending_wake_event.set()
+
+    voice_thread = threading.Thread(
+        target=voice_worker,
+        daemon=True,
+        name="JARVIS-Voice-Worker",
+    )
+
+    voice_thread.start()
+
+    print()
+    print("=" * 60)
+    print(
+        "[VOICE] Voice worker auto-started - "
+        "JARVIS will wake and greet immediately."
+    )
+    print("=" * 60)
+
+
+# ============================================================
 # MEMORY CONTEXT HELPER
 #
 # The /chat endpoint below is a completely separate code path

@@ -925,7 +925,7 @@ def create_spotify_config() -> MCPServerConfig:
         command="npx",
         args=[
             "-y",
-            "@danielfoch/spotify-mcp-server",
+            "@jddoesdev/spotify-mcp-server@1.0.6",
         ],
         env=env,
         auto_reconnect=True,

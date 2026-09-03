@@ -1,3 +1,4 @@
+```bat
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 
@@ -10,11 +11,25 @@ echo ============================================================
 echo.
 
 REM ============================================================
-REM CONFIGURATION
+REM PORTABLE PROJECT PATHS
 REM ============================================================
 
-set "BACKEND_DIR=D:\Freaky Downloads\project-jarvis-main"
-set "GUI_DIR=D:\Freaky Downloads\holo-listener-aid"
+REM %~dp0 = directory containing this BAT file
+set "JARVIS_ROOT=%~dp0"
+
+REM Remove trailing backslash
+if "%JARVIS_ROOT:~-1%"=="\" set "JARVIS_ROOT=%JARVIS_ROOT:~0,-1%"
+
+REM GUI is expected to be beside the JARVIS folder
+set "BACKEND_DIR=%JARVIS_ROOT%"
+set "GUI_DIR=%JARVIS_ROOT%\..\holo-listener-aid"
+
+REM Normalize GUI path
+for %%I in ("%GUI_DIR%") do set "GUI_DIR=%%~fI"
+
+REM ============================================================
+REM CONFIGURATION
+REM ============================================================
 
 set "BACKEND_HOST=127.0.0.1"
 set "BACKEND_PORT=8000"
@@ -26,23 +41,33 @@ REM ============================================================
 REM CHECK DIRECTORIES
 REM ============================================================
 
+echo [JARVIS] Project root:
+echo %BACKEND_DIR%
+echo.
+
+echo [JARVIS] GUI directory:
+echo %GUI_DIR%
+echo.
+
 echo [JARVIS] Checking directories...
 echo.
 
 if not exist "%BACKEND_DIR%" (
-echo [ERROR] Backend directory does not exist:
-echo %BACKEND_DIR%
-echo.
-pause
-exit /b 1
+    echo [ERROR] Backend directory does not exist:
+    echo %BACKEND_DIR%
+    echo.
+    pause
+    exit /b 1
 )
 
 if not exist "%GUI_DIR%" (
-echo [ERROR] GUI directory does not exist:
-echo %GUI_DIR%
-echo.
-pause
-exit /b 1
+    echo [ERROR] GUI directory does not exist:
+    echo %GUI_DIR%
+    echo.
+    echo [ERROR] Expected the GUI to be located beside the JARVIS folder.
+    echo.
+    pause
+    exit /b 1
 )
 
 echo [JARVIS] Backend directory OK.
@@ -63,8 +88,8 @@ curl.exe -s --max-time 2 ^
 http://%BACKEND_HOST%:%BACKEND_PORT%/health
 
 if %ERRORLEVEL% EQU 0 (
-echo [BACKEND] Already running.
-goto BACKEND_READY
+    echo [BACKEND] Already running.
+    goto BACKEND_READY
 )
 
 echo [BACKEND] Not running.
@@ -112,23 +137,23 @@ curl.exe -s --max-time 2 ^
 http://%BACKEND_HOST%:%BACKEND_PORT%/health
 
 if %ERRORLEVEL% EQU 0 (
-echo.
-echo [BACKEND] BACKEND IS READY.
-goto BACKEND_READY
+    echo.
+    echo [BACKEND] BACKEND IS READY.
+    goto BACKEND_READY
 )
 
 echo [BACKEND] Waiting... !BACKEND_ATTEMPTS!/60
 
 if !BACKEND_ATTEMPTS! GEQ 60 (
-echo.
-echo ============================================================
-echo              BACKEND FAILED TO START
-echo ============================================================
-echo.
-echo Check the JARVIS BACKEND terminal for the error.
-echo.
-pause
-exit /b 1
+    echo.
+    echo ============================================================
+    echo              BACKEND FAILED TO START
+    echo ============================================================
+    echo.
+    echo Check the JARVIS BACKEND terminal for the error.
+    echo.
+    pause
+    exit /b 1
 )
 
 timeout /t 1 /nobreak >nul
@@ -167,8 +192,8 @@ curl.exe -s --max-time 2 ^
 http://%GUI_HOST%:%GUI_PORT%
 
 if %ERRORLEVEL% EQU 0 (
-echo [GUI] Already running.
-goto GUI_READY
+    echo [GUI] Already running.
+    goto GUI_READY
 )
 
 echo [GUI] Not running.
@@ -191,7 +216,7 @@ echo [GUI] Starting Vite...
 echo.
 
 start "JARVIS GUI" /D "%GUI_DIR%" cmd /k ^
-"npm.cmd run dev -- --host %GUI_HOST%"
+"npm.cmd run dev -- --host %GUI_HOST% --port %GUI_PORT%"
 
 echo [GUI] Process launched.
 echo.
@@ -216,23 +241,23 @@ curl.exe -s --max-time 2 ^
 http://%GUI_HOST%:%GUI_PORT%
 
 if %ERRORLEVEL% EQU 0 (
-echo.
-echo [GUI] GUI IS READY.
-goto GUI_READY
+    echo.
+    echo [GUI] GUI IS READY.
+    goto GUI_READY
 )
 
 echo [GUI] Waiting... !GUI_ATTEMPTS!/60
 
 if !GUI_ATTEMPTS! GEQ 60 (
-echo.
-echo ============================================================
-echo                 GUI FAILED TO START
-echo ============================================================
-echo.
-echo Check the JARVIS GUI terminal for the error.
-echo.
-pause
-exit /b 1
+    echo.
+    echo ============================================================
+    echo                 GUI FAILED TO START
+    echo ============================================================
+    echo.
+    echo Check the JARVIS GUI terminal for the error.
+    echo.
+    pause
+    exit /b 1
 )
 
 timeout /t 1 /nobreak >nul
@@ -311,24 +336,16 @@ http://%BACKEND_HOST%:%BACKEND_PORT%/voice/wake ^
 -o NUL
 
 if %ERRORLEVEL% EQU 0 (
-
-```
-echo.
-echo [JARVIS] Automatic wake command sent successfully.
-echo [JARVIS] JARVIS should now be AWAKE.
-echo.
-```
-
+    echo.
+    echo [JARVIS] Automatic wake command sent successfully.
+    echo [JARVIS] JARVIS should now be AWAKE.
+    echo.
 ) else (
-
-```
-echo.
-echo [JARVIS] WARNING: Automatic wake command failed.
-echo.
-echo [JARVIS] The backend may still be initializing.
-echo.
-```
-
+    echo.
+    echo [JARVIS] WARNING: Automatic wake command failed.
+    echo.
+    echo [JARVIS] The backend may still be initializing.
+    echo.
 )
 
 REM ============================================================
@@ -378,3 +395,4 @@ echo.
 
 endlocal
 exit /b 0
+```
