@@ -22,3 +22,10 @@ models/tts/*.onnx.json
 # Local credentials and OAuth tokens
 credentials.json
 token.json
+
+# Spotify local credentials
+spotify-mcp-server/spotify-config.json
+
+# Local Piper TTS models
+models/tts/*.onnx
+models/tts/*.onnx.json
