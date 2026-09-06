@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from brain.models import Intent
 from dataclasses import dataclass
 from typing import Any
 
