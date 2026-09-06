@@ -5,9 +5,10 @@ import os
 import threading
 from dataclasses import dataclass
 from typing import Any
-
+from dotenv import load_dotenv
 from automation.mcp.client import MCPClient
 
+load_dotenv()
 
 # ============================================================
 # MCP SERVER CONFIGURATION
@@ -25,11 +26,13 @@ class MCPServerConfig:
             command="npx",
             args=[
                 "-y",
-                "@modelcontextprotocol/server-spotify",
+                "@jddoesdev/spotify-mcp-server@1.0.6",
             ],
             env={
                 "SPOTIFY_CLIENT_ID": "...",
                 "SPOTIFY_CLIENT_SECRET": "...",
+                "SPOTIFY_REDIRECT_URI": "...",
+},
             },
         )
     """
