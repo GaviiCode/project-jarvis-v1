@@ -1,12 +1,13 @@
 # ============================================================
-# PROJECT JARVIS - SETUP SCRIPT
+# APRIL - PORTABLE SETUP SCRIPT
 # ============================================================
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+$ProgressPreference = "SilentlyContinue"
 
-$JarvisRoot = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
-$GuiRoot = [System.IO.Path]::GetFullPath((Join-Path $JarvisRoot "..\holo-listener-aid"))
+$AprilRoot = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+$GuiRoot = [System.IO.Path]::GetFullPath((Join-Path $AprilRoot "..\holo-listener-aid"))
 
 function Step($Message) {
     Write-Host ""
@@ -14,16 +15,84 @@ function Step($Message) {
     Write-Host " $Message" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
 }
-function OK($Message)   { Write-Host "[OK] $Message" -ForegroundColor Green }
-function Warn($Message){ Write-Host "[WARNING] $Message" -ForegroundColor Yellow }
+function OK($Message)    { Write-Host "[OK] $Message" -ForegroundColor Green }
+function Warn($Message) { Write-Host "[WARNING] $Message" -ForegroundColor Yellow }
+
+function Download-VerifiedFile {
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [Parameter(Mandatory=$true)][string]$Destination,
+        [Parameter(Mandatory=$true)][long]$MinimumBytes,
+        [string]$ExpectedSha256
+    )
+
+    $directory = Split-Path -Parent $Destination
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+
+    if (Test-Path $Destination) {
+        $existing = Get-Item $Destination
+        $valid = $existing.Length -ge $MinimumBytes
+
+        if ($valid -and $ExpectedSha256) {
+            $actualHash = (Get-FileHash -Path $Destination -Algorithm SHA256).Hash.ToLowerInvariant()
+            $valid = ($actualHash -eq $ExpectedSha256.ToLowerInvariant())
+        }
+
+        if ($valid) {
+            OK "Existing model file verified: $(Split-Path -Leaf $Destination)"
+            return
+        }
+
+        $backupName = "$Destination.corrupt.$(Get-Date -Format 'yyyyMMddHHmmss')"
+        Warn "Existing model file failed validation; preserving it as $backupName"
+        Move-Item -LiteralPath $Destination -Destination $backupName
+    }
+
+    $partial = "$Destination.partial"
+    if (Test-Path $partial) {
+        Remove-Item -LiteralPath $partial -Force
+    }
+
+    Write-Host "[DOWNLOAD] $(Split-Path -Leaf $Destination)"
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $partial -UseBasicParsing
+        if (-not (Test-Path $partial)) {
+            throw "Download did not create a file."
+        }
+
+        $downloaded = Get-Item $partial
+        if ($downloaded.Length -lt $MinimumBytes) {
+            throw "Downloaded file is unexpectedly small ($($downloaded.Length) bytes)."
+        }
+
+        if ($ExpectedSha256) {
+            $actualHash = (Get-FileHash -Path $partial -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
+                throw "SHA-256 verification failed for $(Split-Path -Leaf $Destination)."
+            }
+        }
+
+        Move-Item -LiteralPath $partial -Destination $Destination -Force
+        OK "Downloaded and verified: $(Split-Path -Leaf $Destination)"
+    }
+    catch {
+        if (Test-Path $partial) {
+            Remove-Item -LiteralPath $partial -Force
+        }
+        throw
+    }
+}
 
 Clear-Host
 Write-Host "============================================================" -ForegroundColor Cyan
-Write-Host "                 PROJECT JARVIS SETUP" -ForegroundColor Cyan
+Write-Host "                    APRIL SETUP" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "JARVIS root: $JarvisRoot"
-Write-Host "GUI root:    $GuiRoot"
+Write-Host "April root: $AprilRoot"
+Write-Host "GUI root:   $GuiRoot"
+Write-Host ""
+Write-Host "This setup downloads the configured local speech models."
+Write-Host "An internet connection is required for the first installation."
 
 Step "CHECKING PROJECT FILES"
 
@@ -31,11 +100,15 @@ $required = @(
     "requirements.txt",
     ".env.example",
     "data\config.json",
-    "api\server.py"
+    "api\server.py",
+    "voice\stt.py",
+    "voice\tts_engine.py",
+    "voice\tts\offline_provider.py",
+    "scripts\download_models.py"
 )
 
 foreach ($file in $required) {
-    if (-not (Test-Path (Join-Path $JarvisRoot $file))) {
+    if (-not (Test-Path (Join-Path $AprilRoot $file))) {
         throw "Required file missing: $file"
     }
     OK $file
@@ -62,21 +135,20 @@ if (Get-Command py -ErrorAction SilentlyContinue) {
 
 $pythonVersion = & $pythonCmd --version 2>&1
 Write-Host "[PYTHON] $pythonVersion"
-
 if ($pythonVersion -notmatch "Python 3\.12") {
     Warn "This project was developed/tested with Python 3.12.x. Detected: $pythonVersion"
 }
 
 Step "CREATING PYTHON VIRTUAL ENVIRONMENT"
 
-$venv = Join-Path $JarvisRoot ".venv"
+$venv = Join-Path $AprilRoot ".venv"
 $venvPython = Join-Path $venv "Scripts\python.exe"
 
 if (Test-Path $venvPython) {
     OK "Existing .venv found - reusing it"
 } else {
     & $pythonCmd -m venv $venv
-    if (-not (Test-Path $venvPython)) {
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvPython)) {
         throw "Failed to create .venv"
     }
     OK ".venv created"
@@ -87,23 +159,20 @@ Step "INSTALLING PYTHON DEPENDENCIES"
 & $venvPython -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
 
-& $venvPython -m pip install -r (Join-Path $JarvisRoot "requirements.txt")
+& $venvPython -m pip install -r (Join-Path $AprilRoot "requirements.txt")
 if ($LASTEXITCODE -ne 0) { throw "requirements.txt installation failed" }
-
 OK "Python dependencies installed"
 
 Step "VALIDATING PYTHON ENVIRONMENT"
 
 & $venvPython -m pip check
-if ($LASTEXITCODE -ne 0) {
-    throw "pip check reported dependency conflicts"
-}
+if ($LASTEXITCODE -ne 0) { throw "pip check reported dependency conflicts" }
 OK "pip check passed"
 
 Step "PREPARING .ENV"
 
-$envFile = Join-Path $JarvisRoot ".env"
-$envExample = Join-Path $JarvisRoot ".env.example"
+$envFile = Join-Path $AprilRoot ".env"
+$envExample = Join-Path $AprilRoot ".env.example"
 
 if (Test-Path $envFile) {
     OK ".env already exists - preserving it"
@@ -113,39 +182,64 @@ if (Test-Path $envFile) {
     Warn "Edit .env and add your own API keys before using cloud services."
 }
 
-Step "VALIDATING JARVIS CONFIGURATION"
+Step "VALIDATING APRIL CONFIGURATION"
 
-$configPath = Join-Path $JarvisRoot "data\config.json"
-
+$configPath = Join-Path $AprilRoot "data\config.json"
 try {
     $config = Get-Content $configPath -Raw | ConvertFrom-Json
 } catch {
     throw "data\config.json contains invalid JSON"
 }
 
-Write-Host "[CONFIG] Primary : $($config.provider.primary)"
-Write-Host "[CONFIG] Fallback: $($config.provider.fallback)"
-Write-Host "[CONFIG] Assistant: $($config.assistant.name)"
-Write-Host "[CONFIG] Wake phrase: $($config.assistant.wake_phrase)"
+Write-Host "[CONFIG] Primary      : $($config.provider.primary)"
+Write-Host "[CONFIG] Fallback     : $($config.provider.fallback)"
+Write-Host "[CONFIG] Assistant    : $($config.assistant.name)"
+Write-Host "[CONFIG] Wake phrase  : $($config.assistant.wake_phrase)"
 OK "Configuration validated"
 
-Step "CHECKING TTS MODELS"
+Step "INSTALLING PIPER VOICE - en_US-lessac-high"
 
-$tts = Join-Path $JarvisRoot "models\tts"
+$ttsDirectory = Join-Path $AprilRoot "models\tts"
+$piperModel = Join-Path $ttsDirectory "en_US-lessac-high.onnx"
+$piperConfig = Join-Path $ttsDirectory "en_US-lessac-high.onnx.json"
 
-$alanModel = Join-Path $tts "en_GB-alan-medium.onnx"
-$alanJson  = Join-Path $tts "en_GB-alan-medium.onnx.json"
+$piperBaseUrl = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/high"
+$piperModelUrl = "$piperBaseUrl/en_US-lessac-high.onnx"
+$piperConfigUrl = "$piperBaseUrl/en_US-lessac-high.onnx.json"
 
-if (Test-Path $alanModel) {
-    OK "Alan Piper model found"
-} else {
-    Warn "Alan Piper model missing: models\tts\en_GB-alan-medium.onnx"
+# SHA-256 published by the official Hugging Face model repository.
+$piperModelSha256 = "4cabf7c3a638017137dc21928c5870002d4fe3f38228a843cc9b764ddcbcd9e09"
+
+Download-VerifiedFile `
+    -Url $piperModelUrl `
+    -Destination $piperModel `
+    -MinimumBytes 100000000 `
+    -ExpectedSha256 $piperModelSha256
+
+Download-VerifiedFile `
+    -Url $piperConfigUrl `
+    -Destination $piperConfig `
+    -MinimumBytes 1000
+
+try {
+    $null = Get-Content $piperConfig -Raw | ConvertFrom-Json
+} catch {
+    throw "Piper voice configuration is not valid JSON: $piperConfig"
 }
+OK "Piper voice and configuration are present and valid"
 
-if (Test-Path $alanJson) {
-    OK "Alan Piper model configuration found"
-} else {
-    Warn "Alan Piper model configuration missing"
+Step "INSTALLING FASTER-WHISPER BASE MODEL"
+
+Push-Location $AprilRoot
+try {
+    & $venvPython (Join-Path $AprilRoot "scripts\download_models.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Faster-Whisper model download/validation failed."
+    }
+    OK "Faster-Whisper base model downloaded and loaded successfully"
+}
+finally {
+    Pop-Location
 }
 
 Step "CHECKING OLLAMA"
@@ -188,17 +282,12 @@ Step "INSTALLING GUI DEPENDENCIES"
 Push-Location $GuiRoot
 try {
     npm install
-    if ($LASTEXITCODE -ne 0) {
-        throw "npm install failed"
-    }
+    if ($LASTEXITCODE -ne 0) { throw "npm install failed" }
     OK "GUI dependencies installed"
 
     Step "BUILDING GUI"
-
     npm run build
-    if ($LASTEXITCODE -ne 0) {
-        throw "GUI build failed"
-    }
+    if ($LASTEXITCODE -ne 0) { throw "GUI build failed" }
     OK "GUI build succeeded"
 }
 finally {
@@ -207,12 +296,10 @@ finally {
 
 Step "TESTING BACKEND"
 
-Push-Location $JarvisRoot
+Push-Location $AprilRoot
 try {
-    & $venvPython -c "import api.server; print('JARVIS backend import: OK')"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Backend import test failed"
-    }
+    & $venvPython -c "import api.server; print('April backend import: OK')"
+    if ($LASTEXITCODE -ne 0) { throw "Backend import test failed" }
     OK "Backend import test passed"
 }
 finally {
@@ -224,17 +311,18 @@ Step "SETUP COMPLETE"
 Write-Host ""
 Write-Host "[OK] Python environment ready"
 Write-Host "[OK] Python dependencies installed"
-Write-Host "[OK] pip check passed"
+Write-Host "[OK] Piper en_US-lessac-high installed and verified"
+Write-Host "[OK] Faster-Whisper base model installed and verified"
 Write-Host "[OK] .env prepared"
-Write-Host "[OK] JARVIS configuration validated"
+Write-Host "[OK] April configuration validated"
 Write-Host "[OK] GUI dependencies installed"
 Write-Host "[OK] GUI build passed"
 Write-Host "[OK] Backend import passed"
 Write-Host ""
 Write-Host "NEXT:"
 Write-Host "1. Edit .env and add your own API keys."
-Write-Host "2. Ensure Ollama/model is installed if you want local fallback."
+Write-Host "2. Ensure Ollama and its configured model are installed if needed."
 Write-Host "3. Run start_jarvis.bat."
-Write-Host "4. Run start_wake_listener.bat if required."
+Write-Host "4. Run start_wake_listener.bat to enable the wake listener."
 Write-Host ""
-Write-Host "PROJECT JARVIS IS READY." -ForegroundColor Green
+Write-Host "APRIL IS READY." -ForegroundColor Green

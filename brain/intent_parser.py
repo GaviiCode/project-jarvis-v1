@@ -23,7 +23,7 @@ class Intent:
 
 class IntentParser:
     """
-    Rule-based intent parser for JARVIS.
+    Rule-based intent parser for April.
 
     Supported systems:
 

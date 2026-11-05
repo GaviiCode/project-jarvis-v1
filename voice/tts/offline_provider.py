@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
 import re
@@ -47,11 +47,8 @@ class OfflineTTS:
 
     VOICE_NAME = "en_US-lessac-high"
 
-    MODEL_PATH = (
-        Path("models")
-        / "tts"
-        / f"{VOICE_NAME}.onnx"
-    )
+    PROJECT_ROOT = Path(__file__).resolve().parents[2]
+    MODEL_PATH = PROJECT_ROOT / "models" / "tts" / f"{VOICE_NAME}.onnx"
 
     # ============================================================
     # DEFAULT AUDIO SETTINGS
@@ -280,8 +277,8 @@ class OfflineTTS:
 
         text = (
             text
-            .replace("’", "'")
-            .replace("‘", "'")
+            .replace("â€™", "'")
+            .replace("â€˜", "'")
         )
 
         # --------------------------------------------------------

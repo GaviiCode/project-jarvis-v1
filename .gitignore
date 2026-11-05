@@ -6,8 +6,11 @@ __pycache__/
 .venv/
 venv/
 
-# Environment variables
+# Environment variables and secrets
 .env
+credentials.json
+token.json
+spotify-mcp-server/spotify-config.json
 
 # VS Code
 .vscode/
@@ -16,16 +19,10 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Local AI models
+# Downloaded local AI models
 models/tts/*.onnx
 models/tts/*.onnx.json
-# Local credentials and OAuth tokens
-credentials.json
-token.json
+models/stt/
 
-# Spotify local credentials
-spotify-mcp-server/spotify-config.json
-
-# Local Piper TTS models
-models/tts/*.onnx
-models/tts/*.onnx.json
+# Temporary/incomplete downloads
+*.partial

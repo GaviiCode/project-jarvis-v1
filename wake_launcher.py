@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import os
 import subprocess
@@ -118,6 +118,7 @@ class WakeLauncher:
             model_size=WHISPER_MODEL,
             device=WHISPER_DEVICE,
             compute_type=WHISPER_COMPUTE_TYPE,
+            local_files_only=True,
         )
 
         # --------------------------------------------------------

@@ -13,6 +13,22 @@ class VoiceActivityDetector:
     START_CONFIRMATION_CHUNKS = 2
     END_CONFIRMATION_CHUNKS = 22
 
+    # Target RMS level each chunk is normalized to before VAD scoring.
+    # Tuned so a normal speaking voice on a quiet built-in laptop mic
+    # ends up in roughly the same probability range as on a
+    # headset/USB mic.
+    TARGET_RMS = 0.05
+
+    # Below this raw RMS we treat the chunk as silence/noise floor and
+    # skip normalization entirely, so we don't amplify hiss/hum into
+    # a false "loud" signal that fools the VAD into firing on noise.
+    NOISE_FLOOR_RMS = 0.0015
+
+    # Cap how much we're willing to amplify a single chunk, so a
+    # sudden pop/click near the mic can't get boosted into a huge
+    # spike that trips speech_started falsely.
+    MAX_GAIN = 15.0
+
     def __init__(self):
 
         print("[VAD] Loading Silero VAD...")
@@ -26,6 +42,20 @@ class VoiceActivityDetector:
 
         print("[VAD] Silero VAD ready.")
 
+    def _normalize_chunk(self, audio):
+
+        rms = float(torch.sqrt(torch.mean(audio ** 2)))
+
+        if rms < self.NOISE_FLOOR_RMS:
+            return audio
+
+        gain = self.TARGET_RMS / rms
+        gain = min(gain, self.MAX_GAIN)
+
+        normalized = audio * gain
+
+        return torch.clamp(normalized, -1.0, 1.0)
+
     def speech_probability(self, audio):
 
         audio = torch.tensor(
@@ -35,6 +65,8 @@ class VoiceActivityDetector:
 
         if len(audio) != self.CHUNK_SIZE:
             return None
+
+        audio = self._normalize_chunk(audio)
 
         with torch.no_grad():
 

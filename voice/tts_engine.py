@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from pathlib import Path
 
@@ -24,11 +24,8 @@ class TextToSpeech:
 
     DEFAULT_PROVIDER = "offline"
 
-    DEFAULT_MODEL = (
-        Path("models")
-        / "tts"
-        / "en_US-lessac-high.onnx"
-    )
+    PROJECT_ROOT = Path(__file__).resolve().parents[1]
+    DEFAULT_MODEL = PROJECT_ROOT / "models" / "tts" / "en_US-lessac-high.onnx"
 
     DEFAULT_SPEED = 0.85
     DEFAULT_VOLUME = 1.0

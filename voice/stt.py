@@ -1,16 +1,27 @@
-from faster_whisper import WhisperModel
+from __future__ import annotations
+
+from pathlib import Path
+
 import numpy as np
+from faster_whisper import WhisperModel
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MODEL_DIRECTORY = PROJECT_ROOT / "models" / "stt"
 
 
 class SpeechToText:
     """
-    Speech-to-text layer for JARVIS.
+    Speech-to-text layer for April.
 
     Input:
         16 kHz mono float32 NumPy audio
 
     Output:
         Recognized text
+
+    The model cache is stored inside the project so that April can be
+    moved to another Windows computer together with its downloaded model.
     """
 
     def __init__(
@@ -18,24 +29,44 @@ class SpeechToText:
         model_size="base",
         device="cpu",
         compute_type="int8",
+        download_root=None,
+        local_files_only=False,
     ):
-        print("[STT] Loading Whisper model...")
-        print(f"[STT] Model: {model_size}")
-        print(f"[STT] Device: {device}")
-        print(f"[STT] Compute type: {compute_type}")
+        self.model_size = str(model_size)
+        self.device = str(device)
+        self.compute_type = str(compute_type)
+        self.download_root = Path(download_root) if download_root else DEFAULT_MODEL_DIRECTORY
+        self.download_root = self.download_root.resolve()
+        self.download_root.mkdir(parents=True, exist_ok=True)
+        self.local_files_only = bool(local_files_only)
 
-        self.model = WhisperModel(
-            model_size,
-            device=device,
-            compute_type=compute_type,
-        )
+        print("[STT] Loading Whisper model...")
+        print(f"[STT] Model: {self.model_size}")
+        print(f"[STT] Device: {self.device}")
+        print(f"[STT] Compute type: {self.compute_type}")
+        print(f"[STT] Model cache: {self.download_root}")
+
+        try:
+            self.model = WhisperModel(
+                self.model_size,
+                device=self.device,
+                compute_type=self.compute_type,
+                download_root=str(self.download_root),
+                local_files_only=self.local_files_only,
+            )
+        except Exception as error:
+            if self.local_files_only:
+                raise RuntimeError(
+                    "April's local Whisper model is missing or incomplete. "
+                    "Run setup.ps1 from the April project folder while connected "
+                    "to the internet, then start the wake listener again."
+                ) from error
+            raise
 
         print("[STT] Whisper model ready.")
 
     def transcribe(self, audio):
-        """
-        Transcribe a 16 kHz mono float32 NumPy array.
-        """
+        """Transcribe a 16 kHz mono float32 NumPy array."""
 
         if audio is None:
             return ""
@@ -45,11 +76,9 @@ class SpeechToText:
         if audio.size == 0:
             return ""
 
-        # Make sure the audio is one-dimensional.
         if audio.ndim > 1:
             audio = np.mean(audio, axis=1)
 
-        # Remove invalid values.
         audio = np.nan_to_num(
             audio,
             nan=0.0,
@@ -57,10 +86,7 @@ class SpeechToText:
             neginf=0.0,
         )
 
-        print(
-            f"[STT] Transcribing "
-            f"{len(audio)} samples..."
-        )
+        print(f"[STT] Transcribing {len(audio)} samples...")
 
         segments, info = self.model.transcribe(
             audio,
@@ -70,15 +96,11 @@ class SpeechToText:
         )
 
         text_parts = []
-
         for segment in segments:
             text = segment.text.strip()
-
             if text:
                 text_parts.append(text)
 
         text = " ".join(text_parts).strip()
-
         print(f"[STT] Result: {text}")
-
         return text

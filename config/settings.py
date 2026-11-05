@@ -102,7 +102,7 @@ def get_assistant_name():
     return str(
         assistant.get(
             "name",
-            "JARVIS",
+            "April",
         )
     ).strip()
 

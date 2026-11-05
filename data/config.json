@@ -4,21 +4,17 @@
         "fallback": "ollama",
         "auto_switch": true
     },
-
     "groq": {
         "model": "openai/gpt-oss-20b"
     },
-
     "ollama": {
         "model": "llama3:latest"
     },
-
     "gemini": {
         "model": "gemini-flash-latest"
     },
-
     "assistant": {
-        "name": "JARVIS",
-        "wake_phrase": "jarvis"
+        "name": "April",
+        "wake_phrase": "april"
     }
 }
