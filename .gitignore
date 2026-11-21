@@ -26,3 +26,7 @@ models/stt/
 
 # Temporary/incomplete downloads
 *.partial
+
+# Local installer storage and package caches
+.install-temp/
+.runtime/
