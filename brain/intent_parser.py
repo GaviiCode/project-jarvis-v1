@@ -1342,6 +1342,12 @@ class IntentParser:
             ".,!?;:"
         )
 
+        # Keep natural website names intact so the browser helper can search
+        # for the correct homepage instead of opening an invalid URL such as
+        # "https://homepage of acca global".
+        if re.search(r"\s", target):
+            return target
+
         if re.match(
             r"^https?://",
             target,

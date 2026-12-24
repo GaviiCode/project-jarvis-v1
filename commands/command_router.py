@@ -1,6 +1,7 @@
 from commands.memory_commands import MemoryCommands
 from commands.provider_commands import ProviderCommands
 from commands.model_commands import ModelCommands
+from automation.browser import open_default_browser
 
 
 class CommandRouter:
@@ -362,6 +363,19 @@ class CommandRouter:
             return (
                 True,
                 "[MCP] Tool arguments must be a dictionary.",
+            )
+
+        # Opening a webpage is a local OS action, not dependent on an MCP
+        # server being ready. Use the user's default browser without choosing
+        # Chrome, Edge, or any browser installation path.
+        if (
+            str(server_name).strip().lower() == "web"
+            and str(tool_name).strip().lower()
+            in {"open", "open_in_browser", "openbrowser"}
+        ):
+            return (
+                True,
+                open_default_browser(arguments.get("url", "")),
             )
 
         try:

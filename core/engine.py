@@ -11,6 +11,7 @@ from commands.command_router import CommandRouter
 from core.config import Config
 from core.logger import Logger
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
+from automation.browser import open_default_browser
 
 from automation.mcp.manager import (
     MCPManager,
@@ -2006,6 +2007,17 @@ class JarvisEngine:
             )
 
             if request:
+
+                if (
+                    str(request.get("server", "")).lower() == "web"
+                    and str(request.get("tool", "")).lower()
+                    in {"open", "open_in_browser", "openbrowser"}
+                ):
+                    response = open_default_browser(
+                        request.get("arguments", {}).get("url", "")
+                    )
+                    self._print_response(response)
+                    return response
 
                 return (
                     self.handle_mcp_tool_request(

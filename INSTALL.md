@@ -18,6 +18,8 @@ Folder layout
 
 The setup script automatically downloads the GUI source into the project’s
 `.dependencies` directory. No sibling folder or manually placed GUI is required.
+If a valid GUI checkout already exists beside the backend, setup detects and
+uses it automatically; it does not move or delete that folder.
 
 To use a different GUI repository, set `JARVIS_GUI_REPOSITORY` before running
 setup. The default is the official `GaviiCode/holo-listener-aid` repository.
