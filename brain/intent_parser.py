@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from automation.app_launcher import application_available
 from brain.models import Intent
 from dataclasses import dataclass
 from typing import Any
@@ -1119,7 +1118,9 @@ class IntentParser:
 
         web_words = re.compile(
             r"\b(?:website|webpage|homepage|home page|browser|internet|url|link|page)\b|"
-            r"https?://|www\.",
+            r"https?://|www\.|"
+            r"\b(?:youtube|spotify|google|wikipedia|gmail|facebook|instagram|"
+            r"linkedin|reddit|accaglobal)\b",
             re.IGNORECASE,
         )
         if web_words.search(cleaned):
@@ -1144,8 +1145,6 @@ class IntentParser:
                 cleaned,
                 re.IGNORECASE,
             )
-            if app_match and not application_available(app_match.group(1)):
-                app_match = None
 
         if not app_match:
             return None

@@ -14,6 +14,12 @@ def test_explicit_app_suffix_is_not_confused_with_a_website():
     assert intent.entities["arguments"]["name"] == "Spotify"
 
 
+def test_file_explorer_is_always_a_local_app_request():
+    intent = IntentParser().parse("open file explorer")
+    assert intent.intent == "local_action"
+    assert intent.entities["arguments"]["name"] == "file explorer"
+
+
 def test_website_request_remains_a_web_intent():
     intent = IntentParser().parse("open the Spotify website")
     assert intent.intent == "mcp_tool"
