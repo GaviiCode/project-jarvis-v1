@@ -30,3 +30,6 @@ models/stt/
 # Local installer storage and package caches
 .install-temp/
 .runtime/
+
+# Setup-managed external GUI dependency
+.dependencies/

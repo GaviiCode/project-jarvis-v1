@@ -7,7 +7,13 @@ Set-StrictMode -Version Latest
 $ProgressPreference = "SilentlyContinue"
 
 $AprilRoot = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
-$GuiRoot = [System.IO.Path]::GetFullPath((Join-Path $AprilRoot "..\holo-listener-aid"))
+$DependencyRoot = Join-Path $AprilRoot ".dependencies"
+$GuiRoot = Join-Path $DependencyRoot "gui"
+$GuiRepository = if ($env:JARVIS_GUI_REPOSITORY) {
+    $env:JARVIS_GUI_REPOSITORY
+} else {
+    "https://github.com/GaviiCode/holo-listener-aid.git"
+}
 # ============================================================
 # INSTALLATION STORAGE AND ENVIRONMENT MANAGEMENT
 # ============================================================
@@ -223,14 +229,6 @@ foreach ($file in $required) {
     }
     OK $file
 }
-
-if (-not (Test-Path $GuiRoot)) {
-    throw "GUI directory not found: $GuiRoot"
-}
-if (-not (Test-Path (Join-Path $GuiRoot "package.json"))) {
-    throw "GUI package.json not found: $GuiRoot\package.json"
-}
-OK "GUI directory and package.json found"
 
 Step "CHECKING PYTHON"
 
@@ -714,6 +712,70 @@ Write-Host "[NODE] $nodeVersion"
 Write-Host "[NPM]  $npmVersion"
 
 OK "Node.js and npm verified"
+
+Step "PREPARING GUI SOURCE"
+
+New-Item -ItemType Directory -Force -Path $DependencyRoot | Out-Null
+New-Item -ItemType Directory -Force -Path $RuntimeRoot | Out-Null
+
+if (-not (Test-Path -LiteralPath $GuiRoot)) {
+    $gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
+
+    if ($gitCommand) {
+        Write-Host "[GUI] Cloning $GuiRepository"
+        & $gitCommand.Source clone --depth 1 $GuiRepository $GuiRoot
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "GUI source clone failed: $GuiRepository"
+        }
+    }
+    else {
+        $guiArchive = Join-Path $DownloadRoot "gui-source.zip"
+        $guiArchiveUrl = $GuiRepository.TrimEnd('/')
+
+        if ($guiArchiveUrl.EndsWith('.git')) {
+            $guiArchiveUrl = $guiArchiveUrl.Substring(0, $guiArchiveUrl.Length - 4)
+        }
+
+        $guiArchiveUrl = "$guiArchiveUrl/archive/refs/heads/main.zip"
+
+        Download-VerifiedFile `
+            -Url $guiArchiveUrl `
+            -Destination $guiArchive `
+            -MinimumBytes 1000
+
+        $guiStaging = Join-Path $DownloadRoot "gui-source-extracted"
+        if (Test-Path -LiteralPath $guiStaging) {
+            throw "GUI staging directory already exists: $guiStaging"
+        }
+
+        Expand-Archive -LiteralPath $guiArchive -DestinationPath $guiStaging
+        $guiExtracted = Get-ChildItem -LiteralPath $guiStaging -Directory | Select-Object -First 1
+
+        if (-not $guiExtracted) {
+            throw "GUI archive did not contain a source directory."
+        }
+
+        Move-Item -LiteralPath $guiExtracted.FullName -Destination $GuiRoot
+    }
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package.json"))) {
+    throw "GUI package.json not found at $GuiRoot"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
+    throw "GUI package-lock.json not found at $GuiRoot"
+}
+OK "GUI source and lockfile found at $GuiRoot"
+
+$runtimePathFile = Join-Path $RuntimeRoot "jarvis-paths.env"
+"JARVIS_GUI_ROOT=$GuiRoot" | Set-Content -LiteralPath $runtimePathFile -Encoding ascii
+if ($nodeHome) {
+    "JARVIS_NODE_HOME=$nodeHome" | Add-Content -LiteralPath $runtimePathFile -Encoding ascii
+} else {
+    "JARVIS_NODE_HOME=" | Add-Content -LiteralPath $runtimePathFile -Encoding ascii
+}
+OK "Portable runtime paths recorded"
 
 Step "INSTALLING HERMES AGENT"
 

@@ -16,11 +16,11 @@ Do not distribute .venv or your real .env.
 
 Folder layout
 
-The GUI must be beside the JARVIS folder:
+The setup script automatically downloads the GUI source into the project’s
+`.dependencies` directory. No sibling folder or manually placed GUI is required.
 
-Parent Folder/
-├── project-jarvis-main/
-└── holo-listener-aid/
+To use a different GUI repository, set `JARVIS_GUI_REPOSITORY` before running
+setup. The default is the official `GaviiCode/holo-listener-aid` repository.
 
 Installation
 
@@ -29,7 +29,7 @@ Open PowerShell in project-jarvis-main:
 Set-ExecutionPolicy -Scope Process Bypass
 .\setup.ps1
 
-The setup script creates .venv, installs requirements.txt, installs the official Hermes Agent and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes`, validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
+The setup script creates .venv, downloads the GUI dependency when needed, installs requirements.txt, installs the official Hermes Agent and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes`, validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
 
 API keys
 
