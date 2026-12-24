@@ -1056,15 +1056,22 @@ class VoiceAssistant:
     # ======================================================
 
     def _send_reminder_email(self, reminder):
-        recipient = os.getenv("JARVIS_REMINDER_EMAIL", "").strip()
-        if not recipient or self.mcp_registry is None:
+        configured = os.getenv("JARVIS_REMINDER_EMAILS", "")
+        configured = configured or os.getenv("JARVIS_REMINDER_EMAIL", "")
+        recipients = [
+            item.strip()
+            for item in re.split(r"[,;]", configured)
+            if item.strip()
+        ]
+        recipients = list(dict.fromkeys(recipients))
+        if not recipients or self.mcp_registry is None:
             print("[REMINDER] Email notification skipped: JARVIS_REMINDER_EMAIL is not configured.")
             return
         self.execute_mcp_tool(
             "gmail",
             "send_email",
             {
-                "to": [recipient],
+                "to": recipients,
                 "subject": "APRIL reminder",
                 "body": reminder["message"],
             },

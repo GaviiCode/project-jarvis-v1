@@ -94,9 +94,13 @@ Examples:
 
 Reminders are saved in the operating system's application-data directory and
 survive JARVIS restarts. APRIL shows a desktop notification when the reminder
-is due. To also receive a Gmail notification, set `JARVIS_REMINDER_EMAIL` in
-your local `.env` to the address that should receive it; Gmail must be
-authenticated and connected.
+is due. To also receive Gmail notifications, set `JARVIS_REMINDER_EMAILS` in
+your local `.env`. Separate multiple addresses with commas or semicolons:
+
+`JARVIS_REMINDER_EMAILS=me@example.com,partner@example.com`
+
+The older single-address variable `JARVIS_REMINDER_EMAIL` is also supported.
+Gmail must be authenticated and connected.
 
 Never distribute the populated .env.
 
