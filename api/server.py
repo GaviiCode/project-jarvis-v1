@@ -8,9 +8,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from providers.provider_manager import ProviderManager
+from brain.intent_parser import IntentParser
 
 from voice.voice_assistant import VoiceAssistant
 from voice.wake_word import WakeWordDetector
+from automation.browser import open_default_browser
 
 from config.settings import (
     get_wake_phrase,
@@ -318,6 +320,55 @@ def get_text_chat_memory_context(message: str):
         return None
 
 
+def handle_text_web_command(message: str) -> str | None:
+    """Execute web intents from GUI text chat before invoking the LLM."""
+
+    try:
+        parser = (
+            voice_assistant.intent_parser
+            if voice_assistant is not None
+            else IntentParser()
+        )
+        intent = parser.parse(message)
+        entities = getattr(intent, "entities", {})
+
+        if (
+            intent.intent != "mcp_tool"
+            or not isinstance(entities, dict)
+            or str(entities.get("server", "")).lower() != "web"
+        ):
+            return None
+
+        tool = str(entities.get("tool", "")).strip().lower()
+        arguments = entities.get("arguments", {})
+        if not isinstance(arguments, dict):
+            arguments = {}
+
+        if tool in {"open", "open_in_browser", "openbrowser"}:
+            return open_default_browser(arguments.get("url", ""))
+
+        if not voice_available or voice_assistant is None:
+            return None
+
+        if voice_assistant.mcp_registry is None:
+            return "Web access is not ready yet. Please try again in a moment."
+
+        registered = voice_assistant.mcp_registry.get_tool(
+            "web",
+            entities.get("tool", ""),
+        )
+        result = voice_assistant.execute_mcp_tool(
+            "web",
+            registered.name,
+            arguments,
+        )
+        return VoiceAssistant.format_mcp_result(result)
+
+    except Exception as error:
+        print(f"[WEB CHAT ERROR] {error}")
+        return f"I could not complete that web request: {error}"
+
+
 # ============================================================
 # REQUEST MODELS
 # ============================================================
@@ -506,6 +557,17 @@ def chat(request: ChatRequest):
         raise HTTPException(
             status_code=400,
             detail="Message cannot be empty.",
+        )
+
+    web_response = handle_text_web_command(message)
+    if web_response is not None:
+        return StreamingResponse(
+            iter([web_response]),
+            media_type="text/plain; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     def generate():
