@@ -113,4 +113,8 @@ OAuth tokens
 API keys
 machine-specific caches
 
-The setup script recreates the Python environment and GUI dependencies.
+The setup script recreates the Python environment and GUI dependencies. During
+setup it also asks once whether to register `APRIL Wake Listener` as a Windows
+logon task. That lightweight listener stays active in the background and starts
+the full JARVIS application when it hears the configured wake word. Stopping
+the full application does not stop the listener.

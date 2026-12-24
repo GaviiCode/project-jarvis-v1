@@ -1017,6 +1017,19 @@ finally {
     Pop-Location
 }
 
+Step "CONFIGURING BACKGROUND WAKE LISTENER"
+
+$wakeInstaller = Join-Path $AprilRoot "scripts\install_wake_listener.ps1"
+if (Test-Path -LiteralPath $wakeInstaller -PathType Leaf) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeInstaller -ProjectRoot $AprilRoot
+    if ($LASTEXITCODE -ne 0) {
+        throw "Background wake listener installation failed."
+    }
+    OK "Background wake listener configured"
+} else {
+    throw "Wake listener installer was not found: $wakeInstaller"
+}
+
 Step "SETUP COMPLETE"
 
 Write-Host ""
@@ -1034,7 +1047,7 @@ Write-Host "NEXT:"
 Write-Host "1. Edit .env and add your own API keys."
 Write-Host "2. Ensure Ollama and its configured model are installed if needed."
 Write-Host "3. Run start_jarvis.bat."
-Write-Host "4. Run start_wake_listener.bat to enable the wake listener."
+Write-Host "4. The background wake listener starts automatically at Windows logon."
 Write-Host ""
 Write-Host "APRIL IS READY." -ForegroundColor Green
 Restore-AprilEnvironment
