@@ -764,7 +764,12 @@ if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package.json"))) {
     throw "GUI package.json not found at $GuiRoot"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
-    throw "GUI package-lock.json not found at $GuiRoot"
+    Write-Host "[GUI] package-lock.json is missing; generating it from package.json"
+    & $npmExecutable install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
+        throw "Could not generate package-lock.json for the GUI at $GuiRoot"
+    }
 }
 OK "GUI source and lockfile found at $GuiRoot"
 

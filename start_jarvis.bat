@@ -39,6 +39,18 @@ if defined JARVIS_NODE_HOME if exist "%JARVIS_NODE_HOME%\npx.cmd" (
 set "PATH=%JARVIS_NODE_HOME%;%PATH%"
 )
 
+REM Bootstrap the GUI automatically if setup has not downloaded it yet.
+if not exist "%GUI_DIR%\package.json" (
+echo [GUI] GUI source is missing. Downloading it automatically...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%BACKEND_DIR%\scripts\ensure_gui.ps1" -ProjectRoot "%BACKEND_DIR%"
+if errorlevel 1 (
+echo [ERROR] Automatic GUI download failed.
+echo [ERROR] Check internet access and retry.
+pause
+exit /b 1
+)
+)
+
 REM Use the project's virtual environment Python
 set "PYTHON_EXE=%BACKEND_DIR%\.venv\Scripts\python.exe"
 REM ============================================================
@@ -82,10 +94,25 @@ if not exist "%GUI_DIR%" (
 echo [ERROR] GUI directory does not exist:
 echo %GUI_DIR%
 echo.
-echo [ERROR] Expected the GUI to be located beside the JARVIS folder.
+echo [ERROR] The GUI could not be prepared automatically.
 echo.
 pause
 exit /b 1
+)
+
+REM Install GUI dependencies automatically on a fresh checkout.
+if not exist "%GUI_DIR%\node_modules\.package-lock.json" (
+echo [GUI] GUI dependencies are missing. Installing them automatically...
+pushd "%GUI_DIR%"
+call npm.cmd install --no-audit --no-fund
+if errorlevel 1 (
+popd
+echo [ERROR] GUI dependency installation failed.
+pause
+exit /b 1
+)
+popd
+echo [GUI] GUI dependencies installed.
 )
 
 if not exist "%PYTHON_EXE%" (
