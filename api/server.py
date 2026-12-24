@@ -13,6 +13,7 @@ from brain.intent_parser import IntentParser
 from voice.voice_assistant import VoiceAssistant
 from voice.wake_word import WakeWordDetector
 from automation.browser import open_default_browser, resolve_browser_url
+from automation.app_launcher import launch_application
 
 from config.settings import (
     get_wake_phrase,
@@ -373,6 +374,32 @@ def handle_text_web_command(message: str) -> str | None:
         return f"I could not complete that web request: {error}"
 
 
+def handle_text_local_command(message: str) -> str | None:
+    """Execute explicit local application intents from GUI text chat."""
+
+    try:
+        parser = (
+            voice_assistant.intent_parser
+            if voice_assistant is not None
+            else IntentParser()
+        )
+        intent = parser.parse(message)
+        entities = getattr(intent, "entities", {})
+        if intent.intent != "local_action" or not isinstance(entities, dict):
+            return None
+
+        if entities.get("action") != "launch_application":
+            return None
+
+        arguments = entities.get("arguments", {})
+        if not isinstance(arguments, dict):
+            arguments = {}
+        return launch_application(str(arguments.get("name", "")))
+    except Exception as error:
+        print(f"[LOCAL APP ERROR] {error}")
+        return f"I could not open that application: {error}"
+
+
 # ============================================================
 # REQUEST MODELS
 # ============================================================
@@ -561,6 +588,17 @@ def chat(request: ChatRequest):
         raise HTTPException(
             status_code=400,
             detail="Message cannot be empty.",
+        )
+
+    local_response = handle_text_local_command(message)
+    if local_response is not None:
+        return StreamingResponse(
+            iter([local_response]),
+            media_type="text/plain; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     web_response = handle_text_web_command(message)

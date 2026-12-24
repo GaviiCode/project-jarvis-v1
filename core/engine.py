@@ -12,6 +12,7 @@ from core.config import Config
 from core.logger import Logger
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
 from automation.browser import open_default_browser
+from automation.app_launcher import launch_application
 
 from automation.mcp.manager import (
     MCPManager,
@@ -1997,6 +1998,18 @@ class JarvisEngine:
         # --------------------------------------------------------
         # DIRECT MCP
         # --------------------------------------------------------
+
+        if intent.intent == "local_action":
+            entities = intent.entities or {}
+            if entities.get("action") == "launch_application":
+                arguments = entities.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                response = launch_application(
+                    str(arguments.get("name", ""))
+                )
+                self._print_response(response)
+                return response
 
         if intent.intent == "mcp_tool":
 

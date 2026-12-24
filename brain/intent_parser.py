@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from automation.app_launcher import application_available
 from brain.models import Intent
 from dataclasses import dataclass
 from typing import Any
@@ -143,6 +144,18 @@ class IntentParser:
         # ----------------------------------------------------
 
         intent = self._parse_spotify(
+            original,
+            text,
+        )
+
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # Local applications
+        # ----------------------------------------------------
+
+        intent = self._parse_application(
             original,
             text,
         )
@@ -1084,6 +1097,75 @@ class IntentParser:
                 "arguments": arguments or {},
             },
             confidence=0.95,
+        )
+
+    # ========================================================
+    # LOCAL APPLICATIONS
+    # ========================================================
+
+    def _parse_application(
+        self,
+        original: str,
+        text: str,
+    ):
+        del text
+
+        cleaned = re.sub(
+            r"^(?:(?:hey|okay|ok)\s+)?(?:jarvis|april)\s*[,-:]?\s+",
+            "",
+            original.strip(),
+            flags=re.IGNORECASE,
+        )
+
+        web_words = re.compile(
+            r"\b(?:website|webpage|homepage|home page|browser|internet|url|link|page)\b|"
+            r"https?://|www\.",
+            re.IGNORECASE,
+        )
+        if web_words.search(cleaned):
+            return None
+
+        app_match = re.match(
+            r"^(?:please\s+)?(?:launch|start|run)\s+(?:the\s+)?(.+?)\s*$",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if not app_match:
+            app_match = re.match(
+                r"^(?:please\s+)?open(?:\s+up)?\s+(?:the\s+)?(.+?)\s+"
+                r"(?:app|application|program|desktop app)\s*$",
+                cleaned,
+                re.IGNORECASE,
+            )
+
+        if not app_match:
+            app_match = re.match(
+                r"^(?:please\s+)?open(?:\s+up)?\s+(?:the\s+)?(.+?)\s*$",
+                cleaned,
+                re.IGNORECASE,
+            )
+            if app_match and not application_available(app_match.group(1)):
+                app_match = None
+
+        if not app_match:
+            return None
+
+        name = re.sub(
+            r"\s+(?:app|application|program|desktop app)\s*$",
+            "",
+            app_match.group(1).strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        if not name:
+            return None
+
+        return Intent(
+            intent="local_action",
+            entities={
+                "action": "launch_application",
+                "arguments": {"name": name},
+            },
+            confidence=0.99,
         )
 
     # ========================================================
