@@ -80,6 +80,24 @@ Examples:
 
 `Switch my Gmail account to personal`
 
+Reminders
+
+Examples:
+
+`Jarvis, remind me in an hour to call Mum`
+
+`Remind me tomorrow at 9 am to send the report`
+
+`Remind me on 2026-12-31 at 18:00 to review the year`
+
+`Remind me in 30 minutes to check the oven and email me`
+
+Reminders are saved in the operating system's application-data directory and
+survive JARVIS restarts. APRIL shows a desktop notification when the reminder
+is due. To also receive a Gmail notification, set `JARVIS_REMINDER_EMAIL` in
+your local `.env` to the address that should receive it; Gmail must be
+authenticated and connected.
+
 Never distribute the populated .env.
 
 Start

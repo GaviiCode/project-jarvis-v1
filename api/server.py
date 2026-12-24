@@ -415,6 +415,27 @@ def handle_text_local_command(message: str) -> str | None:
                     return voice_assistant.reauthenticate_gmail()
                 return "The Gmail token was cleared. Restart JARVIS to sign in again."
 
+            if entities.get("action") == "create_reminder":
+                if voice_available and voice_assistant is not None:
+                    arguments = entities.get("arguments", {})
+                    return voice_assistant.create_reminder(
+                        str(arguments.get("due_at", "")),
+                        str(arguments.get("message", "Your reminder")),
+                        bool(arguments.get("email", False)),
+                    )
+                return "Reminder service is not ready yet."
+
+            if entities.get("action") == "list_reminders":
+                if voice_available and voice_assistant is not None:
+                    pending = voice_assistant.reminder_scheduler.list_pending()
+                    if not pending:
+                        return "You have no pending reminders."
+                    return "Pending reminders: " + "; ".join(
+                        f"{item['id']} at {item['due_at']}: {item['message']}"
+                        for item in pending
+                    )
+                return "Reminder service is not ready yet."
+
             return None
 
         arguments = entities.get("arguments", {})

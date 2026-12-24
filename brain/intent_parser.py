@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from brain.models import Intent
+from automation.reminders import parse_due_time
 from dataclasses import dataclass
 from typing import Any
 
@@ -123,6 +124,14 @@ class IntentParser:
             text,
         )
 
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # Reminders
+        # ----------------------------------------------------
+
+        intent = self._parse_reminder(original, text)
         if intent:
             return intent
 
@@ -1209,6 +1218,54 @@ class IntentParser:
                 "arguments": arguments or {},
             },
             confidence=0.95,
+        )
+
+    # ========================================================
+    # REMINDERS
+    # ========================================================
+
+    def _parse_reminder(self, original: str, text: str):
+        if not re.search(r"\b(?:remind|reminder)\b", text):
+            return None
+
+        if re.search(r"\b(?:list|show|what are)\b.*\breminders?\b", text):
+            return Intent(
+                intent="local_action",
+                entities={"action": "list_reminders", "arguments": {}},
+                confidence=0.98,
+            )
+
+        match = re.match(
+            r"^(?:please\s+)?(?:remind me|set (?:a )?reminder)\s+"
+            r"(?P<when>in\s+(?:\d+|a|an)\s+(?:minutes?|hours?|days?|weeks?)|"
+            r"tomorrow(?:\s+at\s+[^\s]+(?:\s*(?:am|pm))?)?|"
+            r"today\s+at\s+[^\s]+(?:\s*(?:am|pm))?|"
+            r"on\s+.+?\s+at\s+[^\s]+(?:\s*(?:am|pm))?|"
+            r"at\s+[^\s]+(?:\s*(?:am|pm))?)"
+            r"(?:\s+to\s+|\s+)(?P<message>.+?)\s*$",
+            text,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+
+        due = parse_due_time(match.group("when"))
+        if due is None:
+            return None
+        message = match.group("message").strip()
+        wants_email = bool(re.search(r"\b(?:email|e-mail|mail)\s+me\b|\bsend me an email\b", message, re.I))
+        message = re.sub(r"\s*(?:and\s+)?(?:email|e-mail|mail)\s+me\b", "", message, flags=re.I).strip()
+        return Intent(
+            intent="local_action",
+            entities={
+                "action": "create_reminder",
+                "arguments": {
+                    "due_at": due.isoformat(),
+                    "message": message or "Your reminder",
+                    "email": wants_email,
+                },
+            },
+            confidence=0.99,
         )
 
     # ========================================================

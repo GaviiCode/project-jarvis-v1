@@ -50,6 +50,7 @@ from automation.mcp.tool_registry import (
 from config.gmail_accounts import clear_active_credentials, switch_account
 from automation.gmail_auth import start_gmail_auth
 from memory.conversation import ConversationMemory
+from automation.reminders import ReminderScheduler
 
 
 class VoiceAssistant:
@@ -281,6 +282,10 @@ class VoiceAssistant:
 
         self.response_callback = response_callback
         self.conversation_memory = ConversationMemory(max_messages=12)
+        self.reminder_scheduler = ReminderScheduler(
+            email_callback=self._send_reminder_email,
+        )
+        self.reminder_scheduler.start()
 
         # ==================================================
         # MICROPHONE
@@ -1045,6 +1050,37 @@ class VoiceAssistant:
             )
 
         print()
+
+    # ======================================================
+    # REMINDERS
+    # ======================================================
+
+    def _send_reminder_email(self, reminder):
+        recipient = os.getenv("JARVIS_REMINDER_EMAIL", "").strip()
+        if not recipient or self.mcp_registry is None:
+            print("[REMINDER] Email notification skipped: JARVIS_REMINDER_EMAIL is not configured.")
+            return
+        self.execute_mcp_tool(
+            "gmail",
+            "send_email",
+            {
+                "to": [recipient],
+                "subject": "APRIL reminder",
+                "body": reminder["message"],
+            },
+        )
+
+    def create_reminder(self, due_at, message, email=False):
+        from datetime import datetime
+        reminder = self.reminder_scheduler.add(
+            datetime.fromisoformat(due_at),
+            message,
+            email=email,
+        )
+        return (
+            f"Reminder set for {datetime.fromisoformat(due_at).strftime('%A, %d %B at %H:%M')}: "
+            f"{reminder['message']}"
+        )
 
     # ======================================================
     # MCP TOOL EXECUTION
@@ -4290,6 +4326,21 @@ class VoiceAssistant:
                     f"Gmail accounts: {', '.join(account_names())}. "
                     f"Active account: {active_account()}."
                 )
+            elif action == "create_reminder":
+                response = self.create_reminder(
+                    str(arguments.get("due_at", "")),
+                    str(arguments.get("message", "Your reminder")),
+                    bool(arguments.get("email", False)),
+                )
+            elif action == "list_reminders":
+                pending = self.reminder_scheduler.list_pending()
+                if not pending:
+                    response = "You have no pending reminders."
+                else:
+                    response = "Pending reminders: " + "; ".join(
+                        f"{item['id']} at {item['due_at']}: {item['message']}"
+                        for item in pending
+                    )
             else:
                 response = None
 
