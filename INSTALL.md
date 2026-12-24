@@ -94,7 +94,8 @@ Examples:
 
 Reminders are saved in the operating system's application-data directory and
 survive JARVIS restarts. APRIL shows a desktop notification when the reminder
-is due. To also receive Gmail notifications, set `JARVIS_REMINDER_EMAILS` in
+is due. Reminders send a Gmail notification by default as well. To choose
+multiple recipient addresses, set `JARVIS_REMINDER_EMAILS` in
 your local `.env`. Separate multiple addresses with commas or semicolons:
 
 `JARVIS_REMINDER_EMAILS=me@example.com,partner@example.com`

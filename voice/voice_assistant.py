@@ -47,7 +47,11 @@ from automation.mcp.manager import (
 from automation.mcp.tool_registry import (
     MCPToolRegistry,
 )
-from config.gmail_accounts import clear_active_credentials, switch_account
+from config.gmail_accounts import (
+    active_email_address,
+    clear_active_credentials,
+    switch_account,
+)
 from automation.gmail_auth import start_gmail_auth
 from memory.conversation import ConversationMemory
 from automation.reminders import ReminderScheduler
@@ -1064,8 +1068,12 @@ class VoiceAssistant:
             if item.strip()
         ]
         recipients = list(dict.fromkeys(recipients))
+        if not recipients:
+            active_email = active_email_address()
+            if active_email:
+                recipients = [active_email]
         if not recipients or self.mcp_registry is None:
-            print("[REMINDER] Email notification skipped: JARVIS_REMINDER_EMAIL is not configured.")
+            print("[REMINDER] Email notification skipped: no recipient could be resolved.")
             return
         self.execute_mcp_tool(
             "gmail",

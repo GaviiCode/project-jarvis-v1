@@ -1253,7 +1253,13 @@ class IntentParser:
         if due is None:
             return None
         message = match.group("message").strip()
-        wants_email = bool(re.search(r"\b(?:email|e-mail|mail)\s+me\b|\bsend me an email\b", message, re.I))
+        desktop_only = bool(
+            re.search(r"\b(?:only|just)\b.*\b(?:desktop|pc|notification)\b", message, re.I)
+        )
+        wants_email = not desktop_only
+        wants_email = wants_email or bool(
+            re.search(r"\b(?:email|e-mail|mail)\s+me\b|\bsend me an email\b", message, re.I)
+        )
         message = re.sub(r"\s*(?:and\s+)?(?:email|e-mail|mail)\s+me\b", "", message, flags=re.I).strip()
         return Intent(
             intent="local_action",

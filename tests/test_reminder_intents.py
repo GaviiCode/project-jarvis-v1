@@ -6,6 +6,7 @@ def test_relative_reminder_intent():
     assert intent.intent == "local_action"
     assert intent.entities["action"] == "create_reminder"
     assert intent.entities["arguments"]["message"] == "call mum"
+    assert intent.entities["arguments"]["email"] is True
 
 
 def test_dated_reminder_with_email_notification():
