@@ -48,6 +48,7 @@ from automation.mcp.tool_registry import (
     MCPToolRegistry,
 )
 from config.gmail_accounts import clear_active_credentials, switch_account
+from automation.gmail_auth import start_gmail_auth
 
 
 class VoiceAssistant:
@@ -1138,23 +1139,38 @@ class VoiceAssistant:
         """Clear the active refresh token and reconnect to start OAuth again."""
 
         clear_active_credentials()
-        if self.mcp_manager is None or self.mcp_registry is None or self._mcp_loop is None:
-            return "The Gmail token was cleared. Restart JARVIS to sign in again."
-
-        async def reconnect():
-            try:
-                await self.mcp_manager.disconnect_server("gmail")
-            except Exception:
-                pass
-            await self.mcp_manager.connect_server(create_gmail_config())
-            await self.mcp_registry.discover_server("gmail")
-
         try:
-            future = asyncio.run_coroutine_threadsafe(reconnect(), self._mcp_loop)
-            future.result(timeout=90)
-            return "Gmail re-authentication started. Complete the Google sign-in window, then try again."
+            if self.mcp_manager is not None and self._mcp_loop is not None:
+                disconnect = asyncio.run_coroutine_threadsafe(
+                    self.mcp_manager.disconnect_server("gmail"),
+                    self._mcp_loop,
+                )
+                disconnect.result(timeout=30)
+
+            auth_process = start_gmail_auth()
+
+            def reconnect_after_auth():
+                exit_code = auth_process.wait()
+                if exit_code != 0 or self.mcp_manager is None or self.mcp_registry is None or self._mcp_loop is None:
+                    return
+
+                async def reconnect():
+                    await self.mcp_manager.connect_server(create_gmail_config())
+                    await self.mcp_registry.discover_server("gmail")
+
+                future = asyncio.run_coroutine_threadsafe(reconnect(), self._mcp_loop)
+                future.result(timeout=90)
+
+            threading.Thread(
+                target=reconnect_after_auth,
+                name="gmail-auth-monitor",
+                daemon=True,
+            ).start()
+            return "Google sign-in is opening now. Complete it in your browser; Gmail will reconnect automatically."
+        except FileNotFoundError as error:
+            return f"I could not start Gmail sign-in: {error}"
         except Exception as error:
-            return f"The Gmail token was cleared, but re-authentication could not start: {error}"
+            return f"Gmail re-authentication could not start: {error}"
 
     # ======================================================
     # MCP RESULT TEXT
