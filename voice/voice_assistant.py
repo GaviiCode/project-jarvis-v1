@@ -49,6 +49,7 @@ from automation.mcp.tool_registry import (
 )
 from config.gmail_accounts import clear_active_credentials, switch_account
 from automation.gmail_auth import start_gmail_auth
+from memory.conversation import ConversationMemory
 
 
 class VoiceAssistant:
@@ -279,6 +280,7 @@ class VoiceAssistant:
         # ==================================================
 
         self.response_callback = response_callback
+        self.conversation_memory = ConversationMemory(max_messages=12)
 
         # ==================================================
         # MICROPHONE
@@ -4185,10 +4187,13 @@ class VoiceAssistant:
         self._start_interrupt_listener()
 
         try:
-
-            return self._process_internal(
+            result = self._process_internal(
                 message
             )
+            if result:
+                self.conversation_memory.add_user_message(message)
+                self.conversation_memory.add_assistant_message(result)
+            return result
 
         finally:
 
@@ -4379,10 +4384,15 @@ class VoiceAssistant:
 
         try:
 
-            memory_context = (
+            long_term_context = (
                 self.command_router.get_memory_context(
                     message
                 )
+            )
+
+            recent_context = self.conversation_memory.get_context()
+            memory_context = "\n\n".join(
+                part for part in (long_term_context, recent_context) if part
             )
 
             if memory_context:

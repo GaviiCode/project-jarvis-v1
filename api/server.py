@@ -15,6 +15,7 @@ from voice.wake_word import WakeWordDetector
 from automation.browser import open_default_browser, resolve_browser_url
 from automation.app_launcher import launch_application
 from config.gmail_accounts import account_names, active_account, switch_account
+from memory.conversation import ConversationMemory
 
 from config.settings import (
     get_wake_phrase,
@@ -55,6 +56,7 @@ app.add_middleware(
 # ============================================================
 
 provider_manager = ProviderManager()
+text_conversation = ConversationMemory(max_messages=12)
 
 
 # ============================================================
@@ -301,17 +303,18 @@ def _auto_start_voice_worker():
 def get_text_chat_memory_context(message: str):
 
     if not voice_available or voice_assistant is None:
-
-        return None
+        return text_conversation.get_context()
 
     try:
 
-        return (
+        long_term = (
             voice_assistant.command_router
             .get_memory_context(
                 message
             )
         )
+        recent = text_conversation.get_context()
+        return "\n\n".join(part for part in (long_term, recent) if part)
 
     except Exception as error:
 
@@ -615,6 +618,8 @@ def chat(request: ChatRequest):
 
     local_response = handle_text_local_command(message)
     if local_response is not None:
+        text_conversation.add_user_message(message)
+        text_conversation.add_assistant_message(local_response)
         return StreamingResponse(
             iter([local_response]),
             media_type="text/plain; charset=utf-8",
@@ -626,6 +631,8 @@ def chat(request: ChatRequest):
 
     web_response = handle_text_web_command(message)
     if web_response is not None:
+        text_conversation.add_user_message(message)
+        text_conversation.add_assistant_message(web_response)
         return StreamingResponse(
             iter([web_response]),
             media_type="text/plain; charset=utf-8",
@@ -672,6 +679,7 @@ def chat(request: ChatRequest):
                     "[MEMORY] No memory context available."
                 )
 
+            response_text = ""
             for chunk in provider_manager.stream(
                 message,
                 memory_context=memory_context,
@@ -702,8 +710,12 @@ def chat(request: ChatRequest):
                 )
 
                 yield text
+                response_text += text
 
             print()
+
+            text_conversation.add_user_message(message)
+            text_conversation.add_assistant_message(response_text)
 
             print(
                 "[JARVIS] Text response completed."
