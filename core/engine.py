@@ -16,7 +16,7 @@ from automation.mcp.manager import (
     MCPManager,
     create_spotify_config,
     create_gmail_config,
-    create_tavily_config,
+    create_local_web_config,
 )
 from automation.mcp.tool_registry import MCPToolRegistry
 
@@ -507,7 +507,7 @@ class JarvisEngine:
 
             await self._connect_mcp_server(
                 name="web",
-                config=create_tavily_config(),
+                config=create_local_web_config(),
             )
 
         except Exception as error:
@@ -962,8 +962,8 @@ class JarvisEngine:
 
                 "search": [
                     "tavily_search",
-                    "search",
                     "web_search",
+                    "search",
                 ],
 
                 "web_search": [
@@ -979,21 +979,28 @@ class JarvisEngine:
                 ],
 
                 "browse": [
+                    "open_webpage",
                     "tavily_extract",
                     "extract",
                 ],
 
                 "open": [
+                    "open_in_browser",
+                    "open_webpage",
                     "tavily_extract",
                     "extract",
                 ],
 
                 "read": [
+                    "open_webpage",
+                    "fetch_url",
                     "tavily_extract",
                     "extract",
                 ],
 
                 "extract": [
+                    "open_webpage",
+                    "fetch_url",
                     "tavily_extract",
                     "extract",
                 ],

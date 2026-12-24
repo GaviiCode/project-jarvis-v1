@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from typing import Any
@@ -1026,6 +1027,34 @@ def create_tavily_config() -> MCPServerConfig:
             "tavily-mcp@latest",
         ],
         env=env,
+        auto_reconnect=True,
+        max_reconnect_attempts=3,
+    )
+
+
+# ============================================================
+# LOCAL WEB CONFIG
+# ============================================================
+
+def create_local_web_config() -> MCPServerConfig:
+    """Use JARVIS's built-in web MCP server without an API key."""
+
+    project_root = os.path.dirname(
+        os.path.dirname(
+            os.path.dirname(
+                os.path.abspath(__file__)
+            )
+        )
+    )
+
+    return MCPServerConfig(
+        name="web",
+        command=sys.executable,
+        args=[
+            "-m",
+            "automation.web_mcp_server",
+        ],
+        cwd=project_root,
         auto_reconnect=True,
         max_reconnect_attempts=3,
     )

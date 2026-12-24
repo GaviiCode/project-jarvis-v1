@@ -45,6 +45,9 @@ GEMINI_API_KEY
 
 TAVILY_API_KEY
 
+Web search and webpage reading work through JARVIS’s built-in web MCP server
+without a Tavily key. `TAVILY_API_KEY` is optional.
+
 Spotify credentials
 
 Hermes connections

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+import webbrowser
+from html import unescape
+from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from bs4 import BeautifulSoup
 from ddgs import DDGS
 
 from mcp.server.fastmcp import FastMCP
@@ -25,6 +27,68 @@ DEFAULT_TIMEOUT = 20.0
 
 MAX_SEARCH_RESULTS = 8
 MAX_PAGE_CHARS = 30000
+
+
+class _WebPageParser(HTMLParser):
+    """Small dependency-free HTML parser for readable pages and links."""
+
+    _SKIP_TAGS = {"script", "style", "noscript", "svg", "iframe"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.title_parts = []
+        self.description = ""
+        self.text_parts = []
+        self.links = []
+        self._title_depth = 0
+        self._skip_depth = 0
+        self._link_href = None
+        self._link_parts = []
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        attributes = dict(attrs)
+
+        if tag in self._SKIP_TAGS:
+            self._skip_depth += 1
+            return
+
+        if tag == "title":
+            self._title_depth += 1
+
+        if tag == "meta" and not self.description:
+            if attributes.get("name", "").lower() == "description":
+                self.description = unescape(attributes.get("content", ""))
+
+        if tag == "a" and attributes.get("href"):
+            self._link_href = attributes["href"]
+            self._link_parts = []
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+
+        if tag in self._SKIP_TAGS:
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+
+        if tag == "title":
+            self._title_depth = max(0, self._title_depth - 1)
+
+        if tag == "a" and self._link_href:
+            self.links.append((self._link_href, clean_text(" ".join(self._link_parts))))
+            self._link_href = None
+            self._link_parts = []
+
+    def handle_data(self, data):
+        if self._skip_depth:
+            return
+
+        value = unescape(data)
+        if self._title_depth:
+            self.title_parts.append(value)
+        self.text_parts.append(value)
+        if self._link_href:
+            self._link_parts.append(value)
 
 
 # ============================================================
@@ -50,58 +114,12 @@ def extract_page_text(
     url: str,
 ) -> dict:
 
-    soup = BeautifulSoup(
-        html,
-        "lxml",
-    )
+    parser = _WebPageParser()
+    parser.feed(html)
 
-    for element in soup(
-        [
-            "script",
-            "style",
-            "noscript",
-            "svg",
-            "iframe",
-        ]
-    ):
-
-        element.decompose()
-
-    title = ""
-
-    if soup.title:
-
-        title = clean_text(
-            soup.title.get_text(
-                " ",
-                strip=True,
-            )
-        )
-
-    description = ""
-
-    meta = soup.find(
-        "meta",
-        attrs={
-            "name": "description"
-        },
-    )
-
-    if meta:
-
-        description = clean_text(
-            meta.get(
-                "content",
-                "",
-            )
-        )
-
-    text = clean_text(
-        soup.get_text(
-            " ",
-            strip=True,
-        )
-    )
+    title = clean_text(" ".join(parser.title_parts))
+    description = clean_text(parser.description)
+    text = clean_text(" ".join(parser.text_parts))
 
     if len(text) > MAX_PAGE_CHARS:
 
@@ -422,23 +440,14 @@ async def get_webpage_links(
                 response.url
             )
 
-            soup = BeautifulSoup(
-                response.text,
-                "lxml",
-            )
+            parser = _WebPageParser()
+            parser.feed(response.text)
 
         links = []
 
         seen = set()
 
-        for anchor in soup.find_all(
-            "a",
-            href=True,
-        ):
-
-            href = anchor.get(
-                "href"
-            )
+        for href, title in parser.links:
 
             if not href:
                 continue
@@ -463,13 +472,6 @@ async def get_webpage_links(
 
             seen.add(
                 absolute
-            )
-
-            title = clean_text(
-                anchor.get_text(
-                    " ",
-                    strip=True,
-                )
             )
 
             links.append(
@@ -543,6 +545,29 @@ async def fetch_url(
     return await open_webpage(
         url
     )
+
+
+# ============================================================
+# OPEN IN DEFAULT BROWSER
+# ============================================================
+
+@mcp.tool()
+def open_in_browser(url: str) -> str:
+    """Open an HTTP(S) URL using the operating system default browser."""
+
+    url = str(url).strip()
+    parsed = urlparse(url)
+
+    if parsed.scheme not in ("http", "https"):
+        return "Only HTTP and HTTPS URLs can be opened."
+
+    try:
+        opened = webbrowser.open_new_tab(url)
+        if opened:
+            return f"Opened in the default browser: {url}"
+        return f"Sent to the default browser: {url}"
+    except Exception as error:
+        return f"Could not open the default browser: {type(error).__name__}: {error}"
 
 
 # ============================================================

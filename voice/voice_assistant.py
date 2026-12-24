@@ -41,7 +41,7 @@ from automation.mcp.manager import (
     MCPManager,
     create_spotify_config,
     create_gmail_config,
-    create_tavily_config,
+    create_local_web_config,
 )
 
 from automation.mcp.tool_registry import (
@@ -1002,7 +1002,7 @@ class VoiceAssistant:
             )
 
             await self.mcp_manager.connect_server(
-                create_tavily_config()
+                create_local_web_config()
             )
 
             print(

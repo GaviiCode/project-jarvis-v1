@@ -1140,7 +1140,7 @@ class IntentParser:
                 intent="mcp_tool",
                 entities={
                     "server": "web",
-                    "tool": "extract",
+                    "tool": "open_webpage",
                     "arguments": {
                         "url": url
                     },
@@ -1177,7 +1177,7 @@ class IntentParser:
                 intent="mcp_tool",
                 entities={
                     "server": "web",
-                    "tool": "open",
+                    "tool": "open_in_browser",
                     "arguments": {
                         "url": url
                     },
@@ -1199,7 +1199,7 @@ class IntentParser:
                 intent="mcp_tool",
                 entities={
                     "server": "web",
-                    "tool": "open",
+                    "tool": "open_in_browser",
                     "arguments": {
                         "url": url
                     },
@@ -1213,6 +1213,12 @@ class IntentParser:
 
         search_patterns = (
             r"^search\s+(?:the\s+)?web\s+for\s+(.+)$",
+
+            r"^search\s+(?:the\s+)?internet\s+for\s+(.+)$",
+
+            r"^search\s+for\s+(.+?)\s+on\s+the\s+internet$",
+
+            r"^search\s+for\s+(.+?)\s+online$",
 
             r"^search\s+(?:the\s+)?web\s+(.+)$",
 
@@ -1231,6 +1237,10 @@ class IntentParser:
             r"^look\s+up\s+(.+?)\s+on\s+google$",
 
             r"^look\s+up\s+(.+?)\s+on\s+the\s+web$",
+
+            r"^find\s+(.+?)\s+on\s+the\s+internet$",
+
+            r"^find\s+(.+?)\s+on\s+internet$",
 
             r"^look\s+up\s+(.+)$",
         )
@@ -1306,7 +1316,7 @@ class IntentParser:
             intent="mcp_tool",
             entities={
                 "server": "web",
-                "tool": "search",
+                "tool": "web_search",
                 "arguments": {
                     "query": query
                 },
