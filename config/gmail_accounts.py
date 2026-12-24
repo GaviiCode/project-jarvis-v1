@@ -91,3 +91,14 @@ def active_paths() -> tuple[Path, Path]:
         profile_dir / "gcp-oauth.keys.json",
         profile_dir / "credentials.json",
     )
+
+
+def clear_active_credentials() -> Path:
+    """Remove only the selected account's refresh-token file."""
+
+    _, credentials = active_paths()
+    try:
+        credentials.unlink()
+    except FileNotFoundError:
+        pass
+    return credentials

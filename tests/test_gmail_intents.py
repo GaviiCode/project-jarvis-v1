@@ -20,3 +20,9 @@ def test_list_gmail_accounts_intent():
     intent = IntentParser().parse("Show my Gmail accounts")
     assert intent.intent == "local_action"
     assert intent.entities["action"] == "list_gmail_accounts"
+
+
+def test_reauthenticate_gmail_intent():
+    intent = IntentParser().parse("Reauthenticate my Gmail")
+    assert intent.intent == "local_action"
+    assert intent.entities["action"] == "reauthenticate_gmail"

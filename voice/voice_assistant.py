@@ -47,7 +47,7 @@ from automation.mcp.manager import (
 from automation.mcp.tool_registry import (
     MCPToolRegistry,
 )
-from config.gmail_accounts import switch_account
+from config.gmail_accounts import clear_active_credentials, switch_account
 
 
 class VoiceAssistant:
@@ -1133,6 +1133,28 @@ class VoiceAssistant:
             return f"Switched to Gmail account {selected}."
         except Exception as error:
             return f"Gmail account was selected, but reconnection failed: {error}"
+
+    def reauthenticate_gmail(self) -> str:
+        """Clear the active refresh token and reconnect to start OAuth again."""
+
+        clear_active_credentials()
+        if self.mcp_manager is None or self.mcp_registry is None or self._mcp_loop is None:
+            return "The Gmail token was cleared. Restart JARVIS to sign in again."
+
+        async def reconnect():
+            try:
+                await self.mcp_manager.disconnect_server("gmail")
+            except Exception:
+                pass
+            await self.mcp_manager.connect_server(create_gmail_config())
+            await self.mcp_registry.discover_server("gmail")
+
+        try:
+            future = asyncio.run_coroutine_threadsafe(reconnect(), self._mcp_loop)
+            future.result(timeout=90)
+            return "Gmail re-authentication started. Complete the Google sign-in window, then try again."
+        except Exception as error:
+            return f"The Gmail token was cleared, but re-authentication could not start: {error}"
 
     # ======================================================
     # MCP RESULT TEXT
@@ -2234,6 +2256,14 @@ class VoiceAssistant:
                 clean_arguments,
             )
 
+            if "invalid_grant" in self.format_mcp_result(result).lower():
+                response = (
+                    "Gmail authorization has expired or was revoked. "
+                    "Say 'reauthenticate my Gmail' to sign in again."
+                )
+                self._speak_and_finish(response)
+                return response
+
         except Exception as error:
 
             print()
@@ -2241,11 +2271,17 @@ class VoiceAssistant:
                 f"[MCP ERROR] {error}"
             )
 
-            response = (
-                f"I couldn't execute "
-                f"{server_name}.{tool_name}: "
-                f"{error}"
-            )
+            if "invalid_grant" in str(error).lower():
+                response = (
+                    "Gmail authorization has expired or was revoked. "
+                    "Say 'reauthenticate my Gmail' to sign in again."
+                )
+            else:
+                response = (
+                    f"I couldn't execute "
+                    f"{server_name}.{tool_name}: "
+                    f"{error}"
+                )
 
             self._speak_and_finish(
                 response

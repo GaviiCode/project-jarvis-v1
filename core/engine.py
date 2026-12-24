@@ -13,7 +13,12 @@ from core.logger import Logger
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
 from automation.browser import open_default_browser
 from automation.app_launcher import launch_application
-from config.gmail_accounts import account_names, active_account, switch_account
+from config.gmail_accounts import (
+    account_names,
+    active_account,
+    clear_active_credentials,
+    switch_account,
+)
 
 from automation.mcp.manager import (
     MCPManager,
@@ -2041,6 +2046,12 @@ class JarvisEngine:
                 self._print_response(response)
                 return response
 
+            if action == "reauthenticate_gmail":
+                clear_active_credentials()
+                response = "The Gmail token was cleared. Restart JARVIS to sign in again."
+                self._print_response(response)
+                return response
+
             if entities.get("action") == "launch_application":
                 response = launch_application(
                     str(arguments.get("name", ""))
@@ -2368,6 +2379,14 @@ class JarvisEngine:
                 clean_arguments,
             )
 
+            if "invalid_grant" in self.format_mcp_result(result).lower():
+                response = (
+                    "Gmail authorization has expired or was revoked. "
+                    "Say 'reauthenticate my Gmail' to sign in again."
+                )
+                self._print_response(response)
+                return response
+
         except Exception as error:
 
             print(
@@ -2375,11 +2394,17 @@ class JarvisEngine:
                 f" {error}"
             )
 
-            response = (
-                f"I couldn't execute "
-                f"{server_name}.{resolved_tool}: "
-                f"{error}"
-            )
+            if "invalid_grant" in str(error).lower():
+                response = (
+                    "Gmail authorization has expired or was revoked. "
+                    "Say 'reauthenticate my Gmail' to sign in again."
+                )
+            else:
+                response = (
+                    f"I couldn't execute "
+                    f"{server_name}.{resolved_tool}: "
+                    f"{error}"
+                )
 
             self._print_response(
                 response

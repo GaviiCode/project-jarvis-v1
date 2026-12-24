@@ -407,6 +407,11 @@ def handle_text_local_command(message: str) -> str | None:
                     return voice_assistant.switch_gmail_account(selected)
                 return f"Gmail account switched to {selected}. Restart JARVIS to connect it."
 
+            if entities.get("action") == "reauthenticate_gmail":
+                if voice_available and voice_assistant is not None:
+                    return voice_assistant.reauthenticate_gmail()
+                return "The Gmail token was cleared. Restart JARVIS to sign in again."
+
             return None
 
         arguments = entities.get("arguments", {})

@@ -435,11 +435,27 @@ class IntentParser:
             (
                 "email",
                 "mail",
+                "gmail",
                 "inbox",
             ),
         ):
 
             return None
+
+        if re.search(
+            r"\b(?:reauthenticate|re-authenticate|sign in again|login again|"
+            r"log in again)\b.*\b(?:gmail|email|mail)\b",
+            original,
+            re.IGNORECASE,
+        ):
+            return Intent(
+                intent="local_action",
+                entities={
+                    "action": "reauthenticate_gmail",
+                    "arguments": {},
+                },
+                confidence=0.99,
+            )
 
         account_match = re.match(
             r"^(?:please\s+)?(?:switch|change|use|select)\s+(?:my\s+)?"
