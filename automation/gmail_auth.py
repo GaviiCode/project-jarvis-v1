@@ -66,11 +66,9 @@ class GmailAuthProcess:
             # JSON files contain the legacy endpoint, which can return a
             # generic 400 page for this local-code flow.
             auth_url = f"{AUTH_URI}?{query}"
+            callback = {"code": None, "error": None}
 
             class CallbackHandler(BaseHTTPRequestHandler):
-                code: str | None = None
-                callback_error: str | None = None
-
                 def do_GET(self):  # noqa: N802
                     parsed = urllib.parse.urlparse(self.path)
                     if parsed.path != "/oauth2callback":
@@ -78,13 +76,13 @@ class GmailAuthProcess:
                         return
                     params = urllib.parse.parse_qs(parsed.query)
                     if params.get("state", [None])[0] != state:
-                        self.callback_error = "OAuth state validation failed."
+                        callback["error"] = "OAuth state validation failed."
                     elif params.get("error", [None])[0]:
-                        self.callback_error = params["error"][0]
+                        callback["error"] = params["error"][0]
                     else:
-                        self.code = params.get("code", [None])[0]
-                        if not self.code:
-                            self.callback_error = "Google returned no authorization code."
+                        callback["code"] = params.get("code", [None])[0]
+                        if not callback["code"]:
+                            callback["error"] = "Google returned no authorization code."
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
@@ -101,14 +99,14 @@ class GmailAuthProcess:
             server.handle_request()
             server.server_close()
 
-            if CallbackHandler.callback_error or not CallbackHandler.code:
+            if callback["error"] or not callback["code"]:
                 raise RuntimeError(
-                    CallbackHandler.callback_error or "No authorization code received."
+                    callback["error"] or "No authorization code received."
                 )
 
             token_body = urllib.parse.urlencode(
                 {
-                    "code": CallbackHandler.code,
+                    "code": callback["code"],
                     "client_id": credentials["client_id"],
                     "client_secret": credentials["client_secret"],
                     "redirect_uri": REDIRECT_URI,
