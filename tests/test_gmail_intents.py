@@ -26,3 +26,14 @@ def test_reauthenticate_gmail_intent():
     intent = IntentParser().parse("Reauthenticate my Gmail")
     assert intent.intent == "local_action"
     assert intent.entities["action"] == "reauthenticate_gmail"
+
+
+def test_authentication_variants_are_local_actions():
+    for phrase in (
+        "re-authenticate my account",
+        "authenticate my G-Mail",
+        "authenticate my g-mailed account",
+    ):
+        intent = IntentParser().parse(phrase)
+        assert intent.intent == "local_action"
+        assert intent.entities["action"] == "reauthenticate_gmail"

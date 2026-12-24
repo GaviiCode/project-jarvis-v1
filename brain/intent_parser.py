@@ -425,6 +425,27 @@ class IntentParser:
         text: str,
     ):
 
+        auth_request = re.search(
+            r"\b(?:re[-\s]?authenticate|authenticate|sign\s+in|log\s*in|"
+            r"login)\b",
+            text,
+            re.IGNORECASE,
+        )
+        gmail_reference = re.search(
+            r"\b(?:gmail|g[-\s]?mail\w*|email|mail|account)\b",
+            text,
+            re.IGNORECASE,
+        )
+        if auth_request and gmail_reference:
+            return Intent(
+                intent="local_action",
+                entities={
+                    "action": "reauthenticate_gmail",
+                    "arguments": {},
+                },
+                confidence=0.99,
+            )
+
         # ----------------------------------------------------
         # Only consider this an email command at all if the
         # message actually references email/mail/inbox.
@@ -441,21 +462,6 @@ class IntentParser:
         ):
 
             return None
-
-        if re.search(
-            r"\b(?:reauthenticate|re-authenticate|sign in again|login again|"
-            r"log in again)\b.*\b(?:gmail|email|mail)\b",
-            original,
-            re.IGNORECASE,
-        ):
-            return Intent(
-                intent="local_action",
-                entities={
-                    "action": "reauthenticate_gmail",
-                    "arguments": {},
-                },
-                confidence=0.99,
-            )
 
         account_match = re.match(
             r"^(?:please\s+)?(?:switch|change|use|select)\s+(?:my\s+)?"
