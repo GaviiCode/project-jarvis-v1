@@ -1096,6 +1096,16 @@ class IntentParser:
         text: str,
     ):
 
+        # Remove optional wake-name/addressing language before matching the
+        # user's actual intention: "Jarvis, could you take me to ...".
+        original = re.sub(
+            r"^(?:(?:hey|okay|ok)\s+)?(?:jarvis|april)\s*[,\-:]?\s+",
+            "",
+            original.strip(),
+            flags=re.IGNORECASE,
+        )
+        text = self._normalize(original)
+
         # ----------------------------------------------------
         # Explicit URL
         # ----------------------------------------------------
@@ -1151,6 +1161,43 @@ class IntentParser:
         # ----------------------------------------------------
         # Open / visit / go to
         # ----------------------------------------------------
+
+        natural_open_patterns = (
+            r"^(?:please\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?"
+            r"(?:open|visit|show me|bring up|pull up|take me to|go to)\s+(.+?)\s*$",
+            r"^(?:please\s+)?(?:take me to|bring up|pull up|show me|visit|go to)"
+            r"\s+(.+?)\s*$",
+            r"^(?:i\s+(?:want|would like|need)\s+to)\s+"
+            r"(?:open|visit|see|go to)\s+(.+?)\s*$",
+            r"^(?:let us|let's)\s+go to\s+(.+?)\s*$",
+        )
+
+        natural_open_match = None
+        for pattern in natural_open_patterns:
+            natural_open_match = re.match(
+                pattern,
+                original,
+                re.IGNORECASE,
+            )
+            if natural_open_match:
+                break
+
+        if natural_open_match:
+            target = natural_open_match.group(1).strip()
+            if url_match:
+                target = url_match.group(1).strip()
+
+            return Intent(
+                intent="mcp_tool",
+                entities={
+                    "server": "web",
+                    "tool": "open_in_browser",
+                    "arguments": {
+                        "url": self._normalize_url(target)
+                    },
+                },
+                confidence=0.98,
+            )
 
         open_match = re.match(
             r"^(?:open|visit|go to|navigate to)"
