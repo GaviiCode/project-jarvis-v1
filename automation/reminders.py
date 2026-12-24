@@ -26,9 +26,20 @@ def parse_due_time(value: str, now: datetime | None = None) -> datetime | None:
     now = now or datetime.now()
     text = re.sub(r"\s+", " ", value.lower().strip())
 
-    match = re.fullmatch(r"in (\d+|a|an)\s+(minute|hour|day|week)s?", text)
+    match = re.fullmatch(
+        r"in (\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+        r"(minute|hour|day|week)s?",
+        text,
+    )
     if match:
-        amount = 1 if match.group(1) in {"a", "an"} else int(match.group(1))
+        amount_words = {
+            "a": 1, "an": 1, "one": 1, "two": 2, "three": 3,
+            "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+            "nine": 9, "ten": 10,
+        }
+        amount = amount_words.get(match.group(1))
+        if amount is None:
+            amount = int(match.group(1))
         unit = match.group(2)
         return now + {
             "minute": timedelta(minutes=amount),

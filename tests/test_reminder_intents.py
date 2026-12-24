@@ -21,3 +21,12 @@ def test_list_reminders_intent():
     intent = IntentParser().parse("Show my reminders")
     assert intent.intent == "local_action"
     assert intent.entities["action"] == "list_reminders"
+
+
+def test_number_word_reminder_with_that_phrase():
+    intent = IntentParser().parse(
+        "Remind me in one minute that I have to do my homework"
+    )
+    assert intent.intent == "local_action"
+    assert intent.entities["action"] == "create_reminder"
+    assert "homework" in intent.entities["arguments"]["message"]

@@ -1237,7 +1237,8 @@ class IntentParser:
 
         match = re.match(
             r"^(?:please\s+)?(?:remind me|set (?:a )?reminder)\s+"
-            r"(?P<when>in\s+(?:\d+|a|an)\s+(?:minutes?|hours?|days?|weeks?)|"
+            r"(?P<when>in\s+(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+            r"(?:minutes?|hours?|days?|weeks?)|"
             r"tomorrow(?:\s+at\s+[^\s]+(?:\s*(?:am|pm))?)?|"
             r"today\s+at\s+[^\s]+(?:\s*(?:am|pm))?|"
             r"on\s+.+?\s+at\s+[^\s]+(?:\s*(?:am|pm))?|"
