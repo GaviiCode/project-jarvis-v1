@@ -123,8 +123,8 @@ class VoiceAssistant:
     # FAST TTS
     # ======================================================
 
-    FIRST_TTS_WORDS = 14
-    MIN_FIRST_TTS_WORDS = 10
+    FIRST_TTS_WORDS = 10
+    MIN_FIRST_TTS_WORDS = 6
 
     FOLLOWUP_MIN_WORDS = 24
     FOLLOWUP_TARGET_WORDS = 18

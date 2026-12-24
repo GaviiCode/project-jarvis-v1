@@ -33,8 +33,11 @@ class ConversationMemory:
         ]
         for message in self.messages:
             role = "User" if message["role"] == "user" else "APRIL"
-            lines.append(f"{role}: {message['content']}")
-        return "\n".join(lines)
+            content = str(message["content"])
+            if len(content) > 1200:
+                content = content[:1200] + "..."
+            lines.append(f"{role}: {content}")
+        return "\n".join(lines)[-6000:]
 
     def clear(self):
         self.messages = []
