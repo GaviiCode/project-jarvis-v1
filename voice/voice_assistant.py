@@ -1112,8 +1112,9 @@ class VoiceAssistant:
     def switch_gmail_account(self, account: str) -> str:
         """Switch the active Gmail profile and reconnect its MCP server."""
 
+        selected = switch_account(account)
         if self.mcp_manager is None or self.mcp_registry is None or self._mcp_loop is None:
-            return f"Gmail account switched to {account}. Restart JARVIS to connect it."
+            return f"Gmail account switched to {selected}. Restart JARVIS to connect it."
 
         async def reconnect():
             try:
@@ -1124,7 +1125,6 @@ class VoiceAssistant:
             await self.mcp_registry.discover_server("gmail")
 
         try:
-            selected = switch_account(account)
             future = asyncio.run_coroutine_threadsafe(
                 reconnect(),
                 self._mcp_loop,
@@ -4197,6 +4197,37 @@ class VoiceAssistant:
         print(
             f"[INTENT] {intent.intent}"
         )
+
+        # Local account actions must be handled before the command router or
+        # language model; otherwise the model explains OAuth instead of doing
+        # the re-authentication itself.
+        if intent.intent == "local_action":
+            entities = intent.entities or {}
+            action = entities.get("action")
+            arguments = entities.get("arguments", {})
+            if not isinstance(arguments, dict):
+                arguments = {}
+
+            if action == "switch_gmail_account":
+                response = self.switch_gmail_account(
+                    str(arguments.get("account", ""))
+                )
+            elif action == "reauthenticate_gmail":
+                response = self.reauthenticate_gmail()
+            elif action == "list_gmail_accounts":
+                from config.gmail_accounts import account_names, active_account
+                response = (
+                    f"Gmail accounts: {', '.join(account_names())}. "
+                    f"Active account: {active_account()}."
+                )
+            else:
+                response = None
+
+            if response is not None:
+                self._emit_response_chunk(response)
+                self._queue_speech(response)
+                self._finish_tts_session()
+                return response
 
         # ==================================================
         # COMMAND ROUTER
