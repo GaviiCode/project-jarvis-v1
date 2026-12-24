@@ -441,6 +441,57 @@ class IntentParser:
 
             return None
 
+        account_match = re.match(
+            r"^(?:please\s+)?(?:switch|change|use|select)\s+(?:my\s+)?"
+            r"(?:gmail|email|mail)\s+account\s+(?:to|as)\s+(.+?)\s*$",
+            original,
+            re.IGNORECASE,
+        )
+        if not account_match:
+            account_match = re.match(
+                r"^(?:please\s+)?(?:switch|change|use|select)\s+"
+                r"(?:to|my)\s+(.+?)\s+(?:gmail|email|mail)\s*$",
+                original,
+                re.IGNORECASE,
+            )
+
+        if account_match:
+            return Intent(
+                intent="local_action",
+                entities={
+                    "action": "switch_gmail_account",
+                    "arguments": {"account": account_match.group(1).strip()},
+                },
+                confidence=0.99,
+            )
+
+        if re.search(
+            r"\b(?:list|show|what are)\b.*\b(?:gmail|email|mail)\s+accounts?\b",
+            original,
+            re.IGNORECASE,
+        ):
+            return Intent(
+                intent="local_action",
+                entities={
+                    "action": "list_gmail_accounts",
+                    "arguments": {},
+                },
+                confidence=0.98,
+            )
+
+        if re.search(
+            r"\b(?:summarize|brief|briefing|tell me what i need to know|"
+            r"important|overview)\b.*\b(?:email|mail|inbox)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            return self._gmail_search(
+                query="in:inbox newer_than:7d",
+                max_results=20,
+                action="summarize_results",
+                label="your recent inbox",
+            )
+
         # ----------------------------------------------------
         # Send email
         # ----------------------------------------------------

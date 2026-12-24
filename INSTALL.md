@@ -62,6 +62,24 @@ Address a request to Hermes from JARVIS, for example:
 
 The first use may open Hermes setup/OAuth flows. Spotify requires your own Spotify developer app and login; Google Workspace requires Google OAuth approval.
 
+Gmail accounts
+
+JARVIS supports multiple Gmail profiles. The first account keeps using the
+existing `~/.gmail-mcp/` credentials when present. For additional accounts,
+say `switch my Gmail account to work`. JARVIS creates a separate profile under
+the operating system's application-data directory and reconnects Gmail using
+that profile. Complete the Gmail OAuth flow for the selected profile before
+requesting mail from it. You can say `show my Gmail accounts` to see the
+configured profile names and the active account.
+
+Examples:
+
+`Read my emails and tell me what I need to know`
+
+`Show my unread emails`
+
+`Switch my Gmail account to personal`
+
 Never distribute the populated .env.
 
 Start

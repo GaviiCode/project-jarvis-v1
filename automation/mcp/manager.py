@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from config.gmail_accounts import active_account, active_paths
 import sys
 import threading
 from dataclasses import dataclass
@@ -943,50 +944,29 @@ def create_spotify_config() -> MCPServerConfig:
 
 def create_gmail_config() -> MCPServerConfig:
 
-    home = os.path.expanduser(
-        "~"
-    )
-
-    gmail_directory = os.path.join(
-        home,
-        ".gmail-mcp",
-    )
-
-    oauth_file = os.path.join(
-        gmail_directory,
-        "gcp-oauth.keys.json",
-    )
-
-    credentials_file = os.path.join(
-        gmail_directory,
-        "credentials.json",
-    )
+    oauth_path, credentials_path = active_paths()
+    oauth_file = str(oauth_path)
+    credentials_file = str(credentials_path)
 
     env = {}
+
+    env["JARVIS_GMAIL_ACCOUNT"] = active_account()
 
     # --------------------------------------------------------
     # OAuth file
     # --------------------------------------------------------
 
-    if os.path.exists(
-        oauth_file
-    ):
-
-        env[
-            "GMAIL_OAUTH_PATH"
-        ] = oauth_file
+    env[
+        "GMAIL_OAUTH_PATH"
+    ] = oauth_file
 
     # --------------------------------------------------------
     # Credentials
     # --------------------------------------------------------
 
-    if os.path.exists(
-        credentials_file
-    ):
-
-        env[
-            "GMAIL_CREDENTIALS_PATH"
-        ] = credentials_file
+    env[
+        "GMAIL_CREDENTIALS_PATH"
+    ] = credentials_file
 
     return MCPServerConfig(
         name="gmail",

@@ -14,6 +14,7 @@ from voice.voice_assistant import VoiceAssistant
 from voice.wake_word import WakeWordDetector
 from automation.browser import open_default_browser, resolve_browser_url
 from automation.app_launcher import launch_application
+from config.gmail_accounts import account_names, active_account, switch_account
 
 from config.settings import (
     get_wake_phrase,
@@ -389,6 +390,23 @@ def handle_text_local_command(message: str) -> str | None:
             return None
 
         if entities.get("action") != "launch_application":
+            if entities.get("action") == "list_gmail_accounts":
+                names = account_names()
+                return (
+                    f"Gmail accounts: {', '.join(names)}. "
+                    f"Active account: {active_account()}."
+                )
+
+            if entities.get("action") == "switch_gmail_account":
+                arguments = entities.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                requested = str(arguments.get("account", ""))
+                selected = switch_account(requested)
+                if voice_available and voice_assistant is not None:
+                    return voice_assistant.switch_gmail_account(selected)
+                return f"Gmail account switched to {selected}. Restart JARVIS to connect it."
+
             return None
 
         arguments = entities.get("arguments", {})

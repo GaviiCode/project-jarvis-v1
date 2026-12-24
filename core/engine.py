@@ -13,6 +13,7 @@ from core.logger import Logger
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
 from automation.browser import open_default_browser
 from automation.app_launcher import launch_application
+from config.gmail_accounts import account_names, active_account, switch_account
 
 from automation.mcp.manager import (
     MCPManager,
@@ -2001,10 +2002,46 @@ class JarvisEngine:
 
         if intent.intent == "local_action":
             entities = intent.entities or {}
+            action = entities.get("action")
+            arguments = entities.get("arguments", {})
+            if not isinstance(arguments, dict):
+                arguments = {}
+
+            if action == "list_gmail_accounts":
+                response = (
+                    f"Gmail accounts: {', '.join(account_names())}. "
+                    f"Active account: {active_account()}."
+                )
+                self._print_response(response)
+                return response
+
+            if action == "switch_gmail_account":
+                selected = switch_account(str(arguments.get("account", "")))
+                response = f"Switched to Gmail account {selected}."
+                if (
+                    self.mcp_manager is not None
+                    and self.mcp_registry is not None
+                    and self._mcp_loop is not None
+                ):
+                    async def reconnect_gmail():
+                        try:
+                            await self.mcp_manager.disconnect_server("gmail")
+                        except Exception:
+                            pass
+                        await self.mcp_manager.connect_server(create_gmail_config())
+                        await self.mcp_registry.discover_server("gmail")
+
+                    try:
+                        future = asyncio.run_coroutine_threadsafe(
+                            reconnect_gmail(), self._mcp_loop
+                        )
+                        future.result(timeout=90)
+                    except Exception as error:
+                        response = f"Selected {selected}, but Gmail reconnection failed: {error}"
+                self._print_response(response)
+                return response
+
             if entities.get("action") == "launch_application":
-                arguments = entities.get("arguments", {})
-                if not isinstance(arguments, dict):
-                    arguments = {}
                 response = launch_application(
                     str(arguments.get("name", ""))
                 )

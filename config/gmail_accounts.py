@@ -1,0 +1,86 @@
+"""Portable, user-owned Gmail account profiles for JARVIS."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+
+def _config_root() -> Path:
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "JARVIS"
+    if os.environ.get("XDG_CONFIG_HOME"):
+        return Path(os.environ["XDG_CONFIG_HOME"]) / "jarvis"
+    return Path.home() / ".config" / "jarvis"
+
+
+def _store_path() -> Path:
+    return _config_root() / "gmail_accounts.json"
+
+
+def _slug(value: str) -> str:
+    value = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return value or "account"
+
+
+def _load() -> dict:
+    path = _store_path()
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {"active": "default", "accounts": {}}
+
+
+def _save(data: dict) -> None:
+    path = _store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def account_names() -> list[str]:
+    data = _load()
+    names = list(data.get("accounts", {}).keys())
+    return names or ["default"]
+
+
+def active_account() -> str:
+    return str(_load().get("active") or "default")
+
+
+def switch_account(name: str) -> str:
+    requested = str(name or "").strip()
+    if not requested:
+        raise ValueError("Tell me which Gmail account to use.")
+
+    data = _load()
+    accounts = data.setdefault("accounts", {})
+    key = requested if requested in accounts else _slug(requested)
+    profile_dir = _config_root() / "gmail" / key
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    accounts.setdefault(key, {"label": requested})
+    data["active"] = key
+    _save(data)
+    return key
+
+
+def active_paths() -> tuple[Path, Path]:
+    """Return OAuth key and token paths for the selected account profile."""
+
+    account = active_account()
+    legacy_dir = Path.home() / ".gmail-mcp"
+    if account == "default" and (
+        (legacy_dir / "gcp-oauth.keys.json").exists()
+        or (legacy_dir / "credentials.json").exists()
+    ):
+        return (
+            legacy_dir / "gcp-oauth.keys.json",
+            legacy_dir / "credentials.json",
+        )
+    profile_dir = _config_root() / "gmail" / _slug(account)
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    return (
+        profile_dir / "gcp-oauth.keys.json",
+        profile_dir / "credentials.json",
+    )

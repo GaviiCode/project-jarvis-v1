@@ -47,6 +47,7 @@ from automation.mcp.manager import (
 from automation.mcp.tool_registry import (
     MCPToolRegistry,
 )
+from config.gmail_accounts import switch_account
 
 
 class VoiceAssistant:
@@ -1107,6 +1108,31 @@ class VoiceAssistant:
         return future.result(
             timeout=60
         )
+
+    def switch_gmail_account(self, account: str) -> str:
+        """Switch the active Gmail profile and reconnect its MCP server."""
+
+        if self.mcp_manager is None or self.mcp_registry is None or self._mcp_loop is None:
+            return f"Gmail account switched to {account}. Restart JARVIS to connect it."
+
+        async def reconnect():
+            try:
+                await self.mcp_manager.disconnect_server("gmail")
+            except Exception:
+                pass
+            await self.mcp_manager.connect_server(create_gmail_config())
+            await self.mcp_registry.discover_server("gmail")
+
+        try:
+            selected = switch_account(account)
+            future = asyncio.run_coroutine_threadsafe(
+                reconnect(),
+                self._mcp_loop,
+            )
+            future.result(timeout=90)
+            return f"Switched to Gmail account {selected}."
+        except Exception as error:
+            return f"Gmail account was selected, but reconnection failed: {error}"
 
     # ======================================================
     # MCP RESULT TEXT
