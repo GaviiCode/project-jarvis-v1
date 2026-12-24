@@ -13,7 +13,24 @@ if (-not $ProjectRoot) {
 
 $ProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot)
 $dependencyRoot = Join-Path $ProjectRoot ".dependencies"
-$guiRoot = Join-Path $dependencyRoot "gui"
+$configuredGuiRoot = $env:JARVIS_GUI_ROOT
+$siblingGuiRoot = Get-ChildItem `
+    -LiteralPath (Split-Path $ProjectRoot -Parent) `
+    -Directory `
+    -ErrorAction SilentlyContinue |
+    Where-Object {
+        (Test-Path -LiteralPath (Join-Path $_.FullName "package.json")) -and
+        (Test-Path -LiteralPath (Join-Path $_.FullName "src")) -and
+        (Select-String -LiteralPath (Join-Path $_.FullName "package.json") -Pattern '"dev"\s*:' -Quiet)
+    } |
+    Select-Object -First 1
+$guiRoot = if ($configuredGuiRoot) {
+    [System.IO.Path]::GetFullPath($configuredGuiRoot)
+} elseif ($siblingGuiRoot) {
+    $siblingGuiRoot.FullName
+} else {
+    Join-Path $dependencyRoot "gui"
+}
 $repository = if ($env:JARVIS_GUI_REPOSITORY) {
     $env:JARVIS_GUI_REPOSITORY
 } else {
@@ -22,6 +39,9 @@ $repository = if ($env:JARVIS_GUI_REPOSITORY) {
 
 if (Test-Path -LiteralPath (Join-Path $guiRoot "package.json")) {
     Write-Host "[GUI] Existing GUI source found: $guiRoot"
+    $runtimeRoot = Join-Path $ProjectRoot ".runtime"
+    New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
+    "JARVIS_GUI_ROOT=$guiRoot" | Set-Content -LiteralPath (Join-Path $runtimeRoot "jarvis-paths.env") -Encoding ascii
     exit 0
 }
 
@@ -76,3 +96,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $guiRoot "package.json"))) {
 }
 
 Write-Host "[GUI] GUI source is ready: $guiRoot"
+
+$runtimeRoot = Join-Path $ProjectRoot ".runtime"
+New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
+"JARVIS_GUI_ROOT=$guiRoot" | Set-Content -LiteralPath (Join-Path $runtimeRoot "jarvis-paths.env") -Encoding ascii

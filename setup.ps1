@@ -8,7 +8,24 @@ $ProgressPreference = "SilentlyContinue"
 
 $AprilRoot = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
 $DependencyRoot = Join-Path $AprilRoot ".dependencies"
-$GuiRoot = Join-Path $DependencyRoot "gui"
+$configuredGuiRoot = $env:JARVIS_GUI_ROOT
+$siblingGuiRoot = Get-ChildItem `
+    -LiteralPath (Split-Path $AprilRoot -Parent) `
+    -Directory `
+    -ErrorAction SilentlyContinue |
+    Where-Object {
+        (Test-Path -LiteralPath (Join-Path $_.FullName "package.json")) -and
+        (Test-Path -LiteralPath (Join-Path $_.FullName "src")) -and
+        (Select-String -LiteralPath (Join-Path $_.FullName "package.json") -Pattern '"dev"\s*:' -Quiet)
+    } |
+    Select-Object -First 1
+$GuiRoot = if ($configuredGuiRoot) {
+    [System.IO.Path]::GetFullPath($configuredGuiRoot)
+} elseif ($siblingGuiRoot) {
+    $siblingGuiRoot.FullName
+} else {
+    Join-Path $DependencyRoot "gui"
+}
 $GuiRepository = if ($env:JARVIS_GUI_REPOSITORY) {
     $env:JARVIS_GUI_REPOSITORY
 } else {

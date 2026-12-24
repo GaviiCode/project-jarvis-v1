@@ -49,6 +49,10 @@ echo [ERROR] Check internet access and retry.
 pause
 exit /b 1
 )
+if exist "%PATH_FILE%" (
+for /f "usebackq tokens=1,* delims==" %%A in ("%PATH_FILE%") do set "%%A=%%B"
+)
+if defined JARVIS_GUI_ROOT set "GUI_DIR=%JARVIS_GUI_ROOT%"
 )
 
 REM Use the project's virtual environment Python
