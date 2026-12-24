@@ -1074,22 +1074,20 @@ class VoiceAssistant:
 
             arguments = {}
 
-        # --------------------------------------------------------
-        # Verify lifecycle
-        # --------------------------------------------------------
-
-        lifecycle_future = (
-            self._mcp_lifecycle_future
-        )
-
         if (
-            lifecycle_future is not None
-            and lifecycle_future.done()
+            str(server_name).lower() == "gmail"
+            and self.mcp_manager is not None
+            and not self.mcp_manager.is_connected("gmail")
         ):
+            async def reconnect_gmail():
+                await self.mcp_manager.connect_server(create_gmail_config())
+                await self.mcp_registry.discover_server("gmail")
 
-            raise RuntimeError(
-                "MCP lifecycle is no longer running."
+            reconnect_future = asyncio.run_coroutine_threadsafe(
+                reconnect_gmail(),
+                self._mcp_loop,
             )
+            reconnect_future.result(timeout=90)
 
         # --------------------------------------------------------
         # Execute asynchronously on MCP loop
