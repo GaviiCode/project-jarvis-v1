@@ -601,6 +601,18 @@ class IntentParser:
             ),
         )
 
+        wants_full_content = bool(
+            re.search(
+                r"\b(?:full|entire|complete|body|content)\b",
+                text,
+                re.IGNORECASE,
+            )
+        )
+
+        wants_read = bool(
+            re.search(r"\b(?:read|show|tell me)\b", text, re.IGNORECASE)
+        )
+
         # ----------------------------------------------------
         # Count queries
         #
@@ -672,7 +684,23 @@ class IntentParser:
             return self._gmail_search(
                 query="in:anywhere",
                 max_results=1,
-                action="read_first_result",
+                action=(
+                    "read_first_result"
+                    if wants_full_content
+                    else "subject_first_result"
+                ),
+            )
+
+        if wants_today and wants_read:
+            return self._gmail_search(
+                query="after:today",
+                max_results=50,
+                action=(
+                    "read_full_results"
+                    if wants_full_content
+                    else "subjects_results"
+                ),
+                label="received today",
             )
 
         # ----------------------------------------------------
@@ -685,6 +713,18 @@ class IntentParser:
                 "is:unread after:today"
                 if has_today
                 else "is:unread"
+            )
+
+        if wants_read and self._contains_any(text, ("all emails", "all email", "every email")):
+            return self._gmail_search(
+                query="in:anywhere",
+                max_results=50,
+                action=(
+                    "read_full_results"
+                    if wants_full_content
+                    else "subjects_results"
+                ),
+                label="your emails",
             )
 
             return self._gmail_search(

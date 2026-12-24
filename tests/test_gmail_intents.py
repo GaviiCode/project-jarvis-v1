@@ -9,6 +9,21 @@ def test_email_briefing_intent():
     assert intent.entities["arguments"]["_jarvis_action"] == "summarize_results"
 
 
+def test_latest_email_defaults_to_sender_and_subject():
+    intent = IntentParser().parse("Read my latest email")
+    assert intent.entities["arguments"]["_jarvis_action"] == "subject_first_result"
+
+
+def test_full_latest_email_requests_body():
+    intent = IntentParser().parse("Read the full latest email")
+    assert intent.entities["arguments"]["_jarvis_action"] == "read_first_result"
+
+
+def test_today_email_subjects_are_not_full_bodies():
+    intent = IntentParser().parse("Read all emails I received today")
+    assert intent.entities["arguments"]["_jarvis_action"] == "subjects_results"
+
+
 def test_switch_gmail_account_intent():
     intent = IntentParser().parse("Switch my Gmail account to work")
     assert intent.intent == "local_action"

@@ -1570,6 +1570,40 @@ class VoiceAssistant:
 
         return response
 
+    def _handle_gmail_subject_first_result(self, search_result):
+        messages = self._extract_gmail_messages(search_result)
+        if not messages:
+            response = "I couldn't find any emails."
+        else:
+            message = messages[0]
+            sender = self._extract_sender_name(message.get("from", ""))
+            subject = message.get("subject", "").strip() or "(no subject)"
+            response = f"Your latest email is from {sender}. Subject: {subject}."
+        self._speak_and_finish(response)
+        return response
+
+    def _handle_gmail_full_results(self, search_result):
+        messages = self._extract_gmail_messages(search_result)[:10]
+        if not messages:
+            response = "I couldn't find any emails."
+            self._speak_and_finish(response)
+            return response
+
+        bodies = []
+        for message in messages:
+            try:
+                result = self.execute_mcp_tool(
+                    "gmail",
+                    "read_email",
+                    {"messageId": message["id"]},
+                )
+                bodies.append(self.format_mcp_result(result))
+            except Exception as error:
+                bodies.append(f"I couldn't read the email from {message.get('from', 'unknown sender')}: {error}")
+        response = "\n\n---\n\n".join(bodies)
+        self._speak_and_finish(response)
+        return response
+
     def _handle_gmail_count(
         self,
         result,
@@ -2348,9 +2382,16 @@ class VoiceAssistant:
                     result
                 )
 
+            if jarvis_action == "subject_first_result":
+                return self._handle_gmail_subject_first_result(result)
+
+            if jarvis_action == "read_full_results":
+                return self._handle_gmail_full_results(result)
+
             if jarvis_action in (
                 "summarize_results",
                 "summarize_inbox",
+                "subjects_results",
             ):
 
                 response = self._summarize_gmail_inbox(
