@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 
@@ -59,6 +60,12 @@ def switch_account(name: str) -> str:
     key = requested if requested in accounts else _slug(requested)
     profile_dir = _config_root() / "gmail" / key
     profile_dir.mkdir(parents=True, exist_ok=True)
+    # Reuse the OAuth client definition for additional accounts, while keeping
+    # each account's refresh token in its own profile directory.
+    legacy_oauth = Path.home() / ".gmail-mcp" / "gcp-oauth.keys.json"
+    profile_oauth = profile_dir / "gcp-oauth.keys.json"
+    if legacy_oauth.exists() and not profile_oauth.exists():
+        shutil.copy2(legacy_oauth, profile_oauth)
     accounts.setdefault(key, {"label": requested})
     data["active"] = key
     _save(data)
