@@ -209,9 +209,12 @@ class SpeechFormatter:
             text,
         )
 
+        # Preserve explicit line breaks as a short spoken pause. Flattening
+        # them into a plain space made lists and paragraph transitions sound
+        # rushed, while chunk-level TTS could add an unrelated gap elsewhere.
         text = re.sub(
             r"\n+",
-            " ",
+            ". ",
             text,
         )
 

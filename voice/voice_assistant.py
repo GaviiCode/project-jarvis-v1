@@ -123,11 +123,11 @@ class VoiceAssistant:
     # FAST TTS
     # ======================================================
 
-    FIRST_TTS_WORDS = 7
-    MIN_FIRST_TTS_WORDS = 5
+    FIRST_TTS_WORDS = 14
+    MIN_FIRST_TTS_WORDS = 10
 
-    FOLLOWUP_MIN_WORDS = 6
-    FOLLOWUP_TARGET_WORDS = 8
+    FOLLOWUP_MIN_WORDS = 24
+    FOLLOWUP_TARGET_WORDS = 18
 
     # ======================================================
     # INTERRUPTION
@@ -3917,6 +3917,16 @@ class VoiceAssistant:
                         remaining
                     )
                 )
+
+                # Prefer a complete sentence so TTS does not pause between
+                # arbitrary streaming fragments.
+                sentence_piece, sentence_remaining = self._extract_sentence(
+                    remaining
+                )
+                if sentence_piece and len(matches) >= self.MIN_FIRST_TTS_WORDS:
+                    self._queue_speech(sentence_piece)
+                    self.stream_tts_started = True
+                    return self._queue_response_speech(sentence_remaining)
 
                 if (
                     len(matches)
