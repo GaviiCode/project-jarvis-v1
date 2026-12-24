@@ -12,7 +12,7 @@ from brain.intent_parser import IntentParser
 
 from voice.voice_assistant import VoiceAssistant
 from voice.wake_word import WakeWordDetector
-from automation.browser import open_default_browser
+from automation.browser import open_default_browser, resolve_browser_url
 
 from config.settings import (
     get_wake_phrase,
@@ -345,7 +345,11 @@ def handle_text_web_command(message: str) -> str | None:
             arguments = {}
 
         if tool in {"open", "open_in_browser", "openbrowser"}:
-            return open_default_browser(arguments.get("url", ""))
+            try:
+                resolved_url = resolve_browser_url(arguments.get("url", ""))
+                return f"JARVIS_BROWSER_NAVIGATE:{resolved_url}"
+            except Exception as error:
+                return f"I could not find a webpage to open: {error}"
 
         if not voice_available or voice_assistant is None:
             return None
