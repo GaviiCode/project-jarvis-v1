@@ -10,6 +10,7 @@ from providers.provider_manager import ProviderManager
 from commands.command_router import CommandRouter
 from core.config import Config
 from core.logger import Logger
+from automation.hermes_bridge import HermesBridge, extract_hermes_request
 
 from automation.mcp.manager import (
     MCPManager,
@@ -93,6 +94,7 @@ class JarvisEngine:
         self.intent_parser = IntentParser()
 
         self.voice_engine: VoiceEngine | None = None
+        self.hermes = HermesBridge()
 
         self.running = False
 
@@ -1949,6 +1951,16 @@ class JarvisEngine:
             self.running = False
 
             return None
+
+        hermes_request = extract_hermes_request(message)
+        if hermes_request:
+            print("[HERMES] Processing delegated request...")
+            try:
+                response = self.hermes.ask(hermes_request)
+            except Exception as error:
+                response = f"[HERMES] {error}"
+            self._print_response(response)
+            return response
 
         # --------------------------------------------------------
         # INTENT

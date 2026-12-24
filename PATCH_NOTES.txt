@@ -1,0 +1,16 @@
+# Apply this path change in voice/tts_engine.py:
+#
+# Replace the existing DEFAULT_MODEL definition:
+#
+# DEFAULT_MODEL = (
+#     Path("models")
+#     / "tts"
+#     / "en_US-lessac-high.onnx"
+# )
+#
+# With:
+#
+# PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# DEFAULT_MODEL = PROJECT_ROOT / "models" / "tts" / "en_US-lessac-high.onnx"
+#
+# This makes the Piper path independent of the process working directory.

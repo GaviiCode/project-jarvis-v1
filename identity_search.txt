@@ -1,0 +1,430 @@
+﻿D:\Freaky Downloads\project-jarvis-main\api\server.py:16: get_wake_phrase,
+D:\Freaky Downloads\project-jarvis-main\api\server.py:17: set_wake_phrase,
+D:\Freaky Downloads\project-jarvis-main\api\server.py:22: # JARVIS API
+D:\Freaky Downloads\project-jarvis-main\api\server.py:26: title="JARVIS API",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:61: configured_wake_phrase = get_wake_phrase()
+D:\Freaky Downloads\project-jarvis-main\api\server.py:64: configured_wake_phrase
+D:\Freaky Downloads\project-jarvis-main\api\server.py:85: #     True  -> JARVIS is actively available
+D:\Freaky Downloads\project-jarvis-main\api\server.py:86: #     False -> JARVIS is asleep
+D:\Freaky Downloads\project-jarvis-main\api\server.py:111: "wake_phrase": configured_wake_phrase,
+D:\Freaky Downloads\project-jarvis-main\api\server.py:126: # FIX: /voice/wake previously called wake_jarvis() directly on
+D:\Freaky Downloads\project-jarvis-main\api\server.py:132: # with, wake_jarvis()'s greeting/state changes happening on
+D:\Freaky Downloads\project-jarvis-main\api\server.py:141: # wake_jarvis()/voice_assistant.listen() is voice_worker()
+D:\Freaky Downloads\project-jarvis-main\api\server.py:185: print("[VOICE] Initializing JARVIS voice system...")
+D:\Freaky Downloads\project-jarvis-main\api\server.py:212: # FIX (new): JARVIS should already be listening and should have
+D:\Freaky Downloads\project-jarvis-main\api\server.py:215: # POST /voice/wake call (like the one start_jarvis.bat sends)
+D:\Freaky Downloads\project-jarvis-main\api\server.py:229: # This makes start_jarvis.bat's POST /voice/wake step redundant,
+D:\Freaky Downloads\project-jarvis-main\api\server.py:231: # JARVIS will already be awake, and the endpoint already handles
+D:\Freaky Downloads\project-jarvis-main\api\server.py:265: name="JARVIS-Voice-Worker",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:274: "JARVIS will wake and greet immediately."
+D:\Freaky Downloads\project-jarvis-main\api\server.py:338: wake_phrase: str
+D:\Freaky Downloads\project-jarvis-main\api\server.py:369: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:370: voice_state["wake_phrase"],
+D:\Freaky Downloads\project-jarvis-main\api\server.py:517: print("[JARVIS] New text request")
+D:\Freaky Downloads\project-jarvis-main\api\server.py:519: f"[JARVIS] Message: {message}"
+D:\Freaky Downloads\project-jarvis-main\api\server.py:582: "[JARVIS] Text response completed."
+D:\Freaky Downloads\project-jarvis-main\api\server.py:592: f"\n[JARVIS ERROR: {error}]"
+D:\Freaky Downloads\project-jarvis-main\api\server.py:652: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:653: voice_state["wake_phrase"],
+D:\Freaky Downloads\project-jarvis-main\api\server.py:680: def get_current_wake_phrase():
+D:\Freaky Downloads\project-jarvis-main\api\server.py:687: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:688: voice_state["wake_phrase"],
+D:\Freaky Downloads\project-jarvis-main\api\server.py:697: def update_wake_phrase(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:701: phrase = request.wake_phrase.strip()
+D:\Freaky Downloads\project-jarvis-main\api\server.py:712: saved_phrase = set_wake_phrase(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:716: wake_detector.set_wake_phrase(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:723: "wake_phrase"
+D:\Freaky Downloads\project-jarvis-main\api\server.py:737: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:762: Returns True when the user explicitly asks JARVIS
+D:\Freaky Downloads\project-jarvis-main\api\server.py:772: "jarvis sleep",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:773: "jarvis, sleep",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:775: "Jarvis, sleep",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:776: "Jarvis, Sleep",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:777: "hey jarvis sleep",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:778: "okay jarvis sleep",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:779: "ok jarvis sleep",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:780: "go to sleep jarvis",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:781: "go sleep jarvis",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:782: "sleep jarvis",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:795: def put_jarvis_to_sleep():
+D:\Freaky Downloads\project-jarvis-main\api\server.py:797: Puts JARVIS into sleep/standby.
+D:\Freaky Downloads\project-jarvis-main\api\server.py:830: print("[JARVIS] ENTERED SLEEP / STANDBY MODE")
+D:\Freaky Downloads\project-jarvis-main\api\server.py:893: it does not wait for playback to complete. wake_jarvis()
+D:\Freaky Downloads\project-jarvis-main\api\server.py:897: The microphone would pick up the tail end of JARVIS's own
+D:\Freaky Downloads\project-jarvis-main\api\server.py:915: print("[WAKE] JARVIS greeting:")
+D:\Freaky Downloads\project-jarvis-main\api\server.py:991: # WAKE JARVIS
+D:\Freaky Downloads\project-jarvis-main\api\server.py:994: def wake_jarvis(message):
+D:\Freaky Downloads\project-jarvis-main\api\server.py:997: # Immediately mark JARVIS as awake.
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1022: print("[WAKE] JARVIS IS NOW AWAKE")
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1074: "[VOICE] JARVIS is listening for your command."
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1111: put_jarvis_to_sleep()
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1297: wake_jarvis(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1342: wake_jarvis(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1369: f"'{voice_state['wake_phrase']}'"
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1434: wake_jarvis(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1478: wake_detector.remove_wake_phrase(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1495: # Wake JARVIS.
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1503: wake_jarvis(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1524: # "Jarvis wake up open Chrome"
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1602: "while JARVIS was already awake."
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1606: wake_detector.remove_wake_phrase(
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1636: "[WAKE] JARVIS already awake."
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1659: put_jarvis_to_sleep()
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1850: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1851: voice_state["wake_phrase"],
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1886: name="JARVIS-Voice-Worker",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1907: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1908: voice_state["wake_phrase"],
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1911: "JARVIS is listening for a wake phrase.",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1972: name="JARVIS-Voice-Worker",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:1977: put_jarvis_to_sleep()
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2001: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2002: voice_state["wake_phrase"],
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2058: name="JARVIS-Voice-Worker",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2091: "JARVIS is already awake.",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2095: # FIX: this used to call wake_jarvis() directly, right here,
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2114: # like start_jarvis.bat's /voice/status check right after
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2143: "wake_phrase":
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2144: voice_state["wake_phrase"],
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2147: "JARVIS wake requested.",
+D:\Freaky Downloads\project-jarvis-main\api\server.py:2160: "name": "PROJECT JARVIS",
+D:\Freaky Downloads\project-jarvis-main\automation\mcp\client.py:10: Generic MCP client for JARVIS.
+D:\Freaky Downloads\project-jarvis-main\automation\mcp\manager.py:82: Central MCP lifecycle manager for JARVIS.
+D:\Freaky Downloads\project-jarvis-main\automation\mcp\manager.py:103: JarvisEngine
+D:\Freaky Downloads\project-jarvis-main\automation\mcp\tool_registry.py:14: Represents an MCP tool registered with JARVIS.
+D:\Freaky Downloads\project-jarvis-main\automation\mcp\tool_registry.py:58: The registry belongs to the JarvisEngine MCP
+D:\Freaky Downloads\project-jarvis-main\automation\web_mcp_server.py:14: mcp = FastMCP("JARVIS Web")
+D:\Freaky Downloads\project-jarvis-main\automation\web_mcp_server.py:248: Use this after web_search when JARVIS needs the actual
+D:\Freaky Downloads\project-jarvis-main\automation\web_mcp_server.py:369: Useful when JARVIS needs to navigate from one page
+D:\Freaky Downloads\project-jarvis-main\automation\web_mcp_server.py:540: This is useful when the user gives JARVIS a URL directly.
+D:\Freaky Downloads\project-jarvis-main\brain\intent_parser.py:728: "_jarvis_action": "send_email",
+D:\Freaky Downloads\project-jarvis-main\brain\intent_parser.py:777: arguments["_jarvis_action"] = action
+D:\Freaky Downloads\project-jarvis-main\brain\intent_parser.py:785: # _jarvis_action.
+D:\Freaky Downloads\project-jarvis-main\brain\intent_parser.py:787: arguments["_jarvis_label"] = label
+D:\Freaky Downloads\project-jarvis-main\brain\intent_parser.py:1063: "_jarvis_action": action,
+D:\Freaky Downloads\project-jarvis-main\brain\test_intent_parser.py:28: "hello Jarvis",
+D:\Freaky Downloads\project-jarvis-main\commands\command_router.py:8: Central command router for JARVIS.
+D:\Freaky Downloads\project-jarvis-main\commands\command_router.py:304: Actual asynchronous execution is performed by JarvisEngine.
+D:\Freaky Downloads\project-jarvis-main\commands\spotify_commands.py:15: JARVIS Spotify automation layer.
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:6: # JARVIS CONFIGURATION
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:28: Load the main JARVIS configuration file.
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:34: f"JARVIS configuration file not found:\n"
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:51: "JARVIS configuration contains "
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:62: Save the complete JARVIS configuration.
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:90: def get_assistant_name():
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:110: def get_wake_phrase():
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:122: wake_phrase = str(
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:124: "wake_phrase",
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:129: if not wake_phrase:
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:136: return wake_phrase
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:139: def set_wake_phrase(wake_phrase):
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:145: wake_phrase = str(
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:146: wake_phrase
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:149: if not wake_phrase:
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:162: "wake_phrase"
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:163: ] = wake_phrase
+D:\Freaky Downloads\project-jarvis-main\config\settings.py:167: return wake_phrase
+D:\Freaky Downloads\project-jarvis-main\core\streaming\chunk.py:3: Universal streaming chunk used by JARVIS.
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:30: class JarvisEngine:
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:32: Main JARVIS orchestration engine.
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:50: +---- JARVIS Engine
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:128: print("       PROJECT JARVIS")
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:154: "[JARVIS] Startup failed:"
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:166: "[JARVIS] Shutdown error:"
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:246: name="JARVIS-MCP",
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:472: "[MCP] JARVIS will continue without "
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:496: "[MCP] JARVIS will continue without "
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:520: "[MCP] JARVIS will continue without "
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:1638: JarvisEngine.format_mcp_result(
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:1835: print("       JARVIS IS ONLINE")
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:1903: print("JARVIS >")
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:1929: "[JARVIS] Processing:"
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:1941: "shutdown jarvis",
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:1942: "goodbye jarvis",
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:1946: "[JARVIS] Shutdown command received."
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2213: jarvis_action = arguments.get(
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2214: "_jarvis_action"
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2217: jarvis_label = arguments.get(
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2218: "_jarvis_label"
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2226: "_jarvis_action",
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2231: "_jarvis_label",
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2323: if jarvis_action == "read_first_result":
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2331: if jarvis_action in (
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2348: if jarvis_action in (
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2357: if jarvis_action == "count":
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2361: jarvis_label,
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2378: if jarvis_action in (
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2386: jarvis_action,
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2617: # This prevents JARVIS from claiming success merely
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2725: JarvisEngine.format_mcp_result(
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2767: print("       JARVIS VOICE COMMAND")
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2789: "JARVIS is listening."
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2878: "[JARVIS] System shutting down."
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:2882: "[JARVIS] Goodbye."
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:3032: engine = JarvisEngine()
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:3041: "\n[JARVIS] Interrupted."
+D:\Freaky Downloads\project-jarvis-main\core\engine.py:3047: f"\n[JARVIS] Fatal error: {error}"
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:1: class JarvisPersonality:
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:3: Central JARVIS identity and personality definition.
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:17: PROJECT_NAME = "Project JARVIS"
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:42: You are April, the central AI assistant of Project JARVIS.
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:46: Gavi Bisla designed and developed Project JARVIS and its
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:49: Project JARVIS includes systems such as:
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:67: When asked about Project JARVIS, explain that it is the
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:70: Do not mention Gavi or Project JARVIS when unrelated to the
+D:\Freaky Downloads\project-jarvis-main\core\personality.py:93: When helping with Project JARVIS, behave as a technical
+D:\Freaky Downloads\project-jarvis-main\data\config.json:18: "wake_phrase": "april"
+D:\Freaky Downloads\project-jarvis-main\memory\conversation.py:3: Stores the current conversation between the user and JARVIS.
+D:\Freaky Downloads\project-jarvis-main\memory\long_term.py:8: Persistent long-term memory system for JARVIS.
+D:\Freaky Downloads\project-jarvis-main\memory\long_term.py:19: Information about Project JARVIS and its configuration.
+D:\Freaky Downloads\project-jarvis-main\memory\long_term.py:414: Store Project JARVIS information.
+D:\Freaky Downloads\project-jarvis-main\memory\long_term.py:420: "Project JARVIS"
+D:\Freaky Downloads\project-jarvis-main\memory\memory.json:3: "name": "Project JARVIS",
+D:\Freaky Downloads\project-jarvis-main\providers\base_provider.py:6: Base interface for every JARVIS AI provider.
+D:\Freaky Downloads\project-jarvis-main\providers\base_provider.py:9: but JARVIS communicates with all of them through this
+D:\Freaky Downloads\project-jarvis-main\providers\base_provider.py:49: Yield JARVIS StreamChunk objects.
+D:\Freaky Downloads\project-jarvis-main\providers\base_provider.py:52: format into the universal JARVIS format.
+D:\Freaky Downloads\project-jarvis-main\providers\gemini_provider.py:71: system_prompt (JARVIS personality + memory context) is
+D:\Freaky Downloads\project-jarvis-main\providers\gemini_provider.py:152: Gemini native streaming -> JARVIS StreamChunk.
+D:\Freaky Downloads\project-jarvis-main\providers\ollama_client.py:127: Fully load the configured Ollama model before JARVIS
+D:\Freaky Downloads\project-jarvis-main\providers\provider_manager.py:4: from core.personality import JarvisPersonality
+D:\Freaky Downloads\project-jarvis-main\providers\provider_manager.py:14: Central AI provider manager for JARVIS.
+D:\Freaky Downloads\project-jarvis-main\providers\provider_manager.py:64: self.personality = JarvisPersonality()
+D:\Freaky Downloads\project-jarvis-main\providers\provider_manager.py:354: "Answer naturally as JARVIS.\n"
+D:\Freaky Downloads\project-jarvis-main\tests\test_intent_parser.py:22: print(" JARVIS INTENT PARSER TEST SUITE")
+D:\Freaky Downloads\project-jarvis-main\tests\test_intent_parser.py:413: "hello Jarvis",
+D:\Freaky Downloads\project-jarvis-main\ui\main_window.py:18: self.setWindowTitle("PROJECT JARVIS")
+D:\Freaky Downloads\project-jarvis-main\ui\main_window.py:76: f"Jarvis: {response}"
+D:\Freaky Downloads\project-jarvis-main\voice\tts\offline_provider.py:16: JARVIS Offline Text-to-Speech
+D:\Freaky Downloads\project-jarvis-main\voice\tts\offline_provider.py:139: "JARVIS TTS MODEL NOT FOUND\n"
+D:\Freaky Downloads\project-jarvis-main\voice\tts\offline_provider.py:443: prefix="jarvis_tts_"
+D:\Freaky Downloads\project-jarvis-main\voice\tts\offline_provider.py:656: name="JARVIS-TTS",
+D:\Freaky Downloads\project-jarvis-main\voice\microphone.py:6: Manages JARVIS microphone selection.
+D:\Freaky Downloads\project-jarvis-main\voice\microphone.py:62: Resolve the microphone JARVIS should currently use.
+D:\Freaky Downloads\project-jarvis-main\voice\speech_detector.py:7: Silero VAD wrapper for JARVIS.
+D:\Freaky Downloads\project-jarvis-main\voice\speech_formatter.py:7: natural speech for JARVIS TTS.
+D:\Freaky Downloads\project-jarvis-main\voice\stt.py:7: Speech-to-text layer for JARVIS.
+D:\Freaky Downloads\project-jarvis-main\voice\tts_engine.py:10: JARVIS Text-to-Speech Manager.
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:33: # though this class (not JarvisEngine) is what the FastAPI
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:53: JARVIS Voice Assistant.
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:95: While JARVIS is speaking, a separate short-lived
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:98: "Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:100: "Jarvis stop"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:101: "Stop Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:111: event-loop thread, exactly like JarvisEngine does.
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:133: "jarvis",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:258: print("[VOICE] Initializing JARVIS voice assistant...")
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:414: # Set when user says "Jarvis" / "stop".
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:447: f"JARVIS-TTS-Synthesis-{index}"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:464: name="JARVIS-TTS-Playback",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:509: # loop failure, etc.) JARVIS still starts up and
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:553: "[VOICE] JARVIS voice assistant ready."
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:608: Mirrors JarvisEngine.initialize_mcp().
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:642: name="JARVIS-MCP",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:895: JarvisEngine._connect_mcp_servers(), so a failure in one
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:946: "[MCP] JARVIS will continue without Spotify."
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:996: "[MCP] JARVIS will continue without Gmail."
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:1046: "[MCP] JARVIS will continue without web access."
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:1062: Execute an MCP tool from synchronous JARVIS code.
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:1247: # raw MCP result" path, which is why JARVIS spoke raw
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2173: # SPECIAL JARVIS ACTION
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2176: jarvis_action = arguments.get(
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2177: "_jarvis_action"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2180: jarvis_label = arguments.get(
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2181: "_jarvis_label"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2186: # _jarvis_action / _jarvis_label are JARVIS metadata.
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2196: "_jarvis_action",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2201: "_jarvis_label",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2248: and jarvis_action in (
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2256: jarvis_action,
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2275: if jarvis_action == "read_first_result":
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2281: if jarvis_action in (
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2296: if jarvis_action == "count":
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2300: jarvis_label,
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2303: if jarvis_action == "senders":
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2609: f"JARVIS > {response}"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2766: jarvis
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2768: jarvis stop
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2769: stop jarvis
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2773: "hey jarvis can you tell me..."
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:2774: "I was talking about Jarvis..."
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:3036: name="JARVIS-Interrupt-Listener",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:3136: # progress, this froze JARVIS completely after any
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:3137: # interruption ("stop jarvis"), requiring a restart.
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:3198: "[VOICE] JARVIS RESPONSE INTERRUPTED"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:4107: print("[JARVIS] Processing")
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:4108: print(f"[JARVIS] {message}")
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:4118: "goodbye jarvis",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:4119: "shutdown jarvis",
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:4445: "[JARVIS] Complete response:"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:4483: # playback, so the microphone picked up JARVIS's own
+D:\Freaky Downloads\project-jarvis-main\voice\voice_assistant.py:4513: "              JARVIS VOICE ONLINE"
+D:\Freaky Downloads\project-jarvis-main\voice\voice_engine.py:6: JARVIS Voice Engine
+D:\Freaky Downloads\project-jarvis-main\voice\voice_engine.py:21: passed to the existing JARVIS brain/API.
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:6: Natural JARVIS wake-intent detector.
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:10: It recognizes natural ways of directly addressing JARVIS,
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:12: mention the name "Jarvis".
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:14: Examples that can wake JARVIS:
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:16: "Jarvis wake up"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:17: "Hey Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:18: "Hey Jarvis, listen"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:19: "Jarvis, are you there?"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:20: "Wake up Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:21: "Jarvis I need you"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:22: "Okay Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:23: "Jarvis, start listening"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:25: Examples that should NOT wake JARVIS:
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:28: "I was talking to Jarvis yesterday"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:29: "My friend Jarvis said..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:37: def __init__(self, wake_phrase: str = "jarvis wake up"):
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:39: self._wake_phrase = ""
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:41: self.set_wake_phrase(wake_phrase)
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:48: def wake_phrase(self):
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:49: return self._wake_phrase
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:55: def set_wake_phrase(self, wake_phrase: str):
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:57: if wake_phrase is None:
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:62: wake_phrase = str(wake_phrase).strip()
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:64: if not wake_phrase:
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:69: self._wake_phrase = wake_phrase
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:73: f"'{self._wake_phrase}'"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:76: return self._wake_phrase
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:89: "Jarvis, Wake Up!"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:91: "jarvis wake up"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:132: # GET JARVIS NAME
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:135: def _get_assistant_name(self):
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:142: "jarvis wake up"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:146: "jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:152: self._wake_phrase
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:156: return "jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:170: self._wake_phrase
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:190: Detect natural ways of directly addressing JARVIS.
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:199: "I talked to Jarvis yesterday"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:201: from automatically waking JARVIS.
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:211: assistant_name = self._get_assistant_name()
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:213: if not assistant_name:
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:223: assistant_name
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:273: # Words immediately around JARVIS
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:293: # "Hey Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:294: # "Hello Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:295: # "Okay Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:308: # "Jarvis wake"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:309: # "Jarvis wake up"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:310: # "Jarvis listen"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:311: # "Jarvis start listening"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:324: # "Wake up Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:325: # "Listen Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:326: # "Activate Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:339: # "Jarvis are you there?"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:340: # "Jarvis are you awake?"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:341: # "Jarvis are you available?"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:356: # "Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:362: # We only allow this when JARVIS is the entire
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:368: return words[0] == assistant_name
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:379: valid request to wake JARVIS.
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:427: def remove_wake_phrase(
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:439: "Jarvis wake up"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:443: "Hey Jarvis"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:447: "Hey Jarvis what's the weather"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:451: "Jarvis wake up what time is it"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:455: "Wake up Jarvis tell me the time"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:475: assistant_name = self._get_assistant_name()
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:482: self._wake_phrase
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:533: assistant_name
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:543: # "Hey Jarvis ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:544: # "Hello Jarvis ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:545: # "Okay Jarvis ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:575: # "Jarvis wake up ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:576: # "Jarvis listen ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:577: # "Jarvis start listening ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:622: # "Wake up Jarvis ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:623: # "Listen Jarvis ..."
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:644: # "Jarvis are you there"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:645: # "Jarvis are you awake"
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:694: # If the utterance is only "Jarvis", there is no
+D:\Freaky Downloads\project-jarvis-main\voice\wake_word.py:700: and words[0] == assistant_name
+D:\Freaky Downloads\project-jarvis-main\web\web_manager.py:26: JARVIS web access layer.
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:3: from config.settings import get_wake_phrase
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:8: JARVIS Wake Word Detector
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:21: jarvis wake up
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:22: Jarvis wake up
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:23: Jarvis, wake up.
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:24: JARVIS WAKE UP!
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:25: jarvis, wake up!
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:42: "Jarvis, wake up!"
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:46: "jarvis wake up"
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:82: configured_phrase = get_wake_phrase()
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:93: self.wake_phrase = configured_phrase.strip()
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:95: self.normalized_wake_phrase = (
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:101: f"'{self.wake_phrase}'"
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:127: == self.normalized_wake_phrase
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:136: # "hey Jarvis, wake up"
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:138: # can still wake JARVIS.
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:140: self.normalized_wake_phrase
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:151: def get_wake_phrase(self):
+D:\Freaky Downloads\project-jarvis-main\jarvis_wake_listener.py:156: return self.wake_phrase
+D:\Freaky Downloads\project-jarvis-main\run.py:3: from core.engine import JarvisEngine
+D:\Freaky Downloads\project-jarvis-main\run.py:11: print("        PROJECT JARVIS")
+D:\Freaky Downloads\project-jarvis-main\run.py:14: print("[STARTUP] Creating JARVIS Engine...")
+D:\Freaky Downloads\project-jarvis-main\run.py:17: engine = JarvisEngine()
+D:\Freaky Downloads\project-jarvis-main\run.py:21: print("[STARTUP] Starting JARVIS Engine...")
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:2: # PROJECT JARVIS - SETUP SCRIPT
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:8: $JarvisRoot = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:9: $GuiRoot = [System.IO.Path]::GetFullPath((Join-Path $JarvisRoot "..\holo-listener-aid"))
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:22: Write-Host "                 PROJECT JARVIS SETUP" -ForegroundColor Cyan
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:25: Write-Host "JARVIS root: $JarvisRoot"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:38: if (-not (Test-Path (Join-Path $JarvisRoot $file))) {
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:72: $venv = Join-Path $JarvisRoot ".venv"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:90: & $venvPython -m pip install -r (Join-Path $JarvisRoot "requirements.txt")
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:105: $envFile = Join-Path $JarvisRoot ".env"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:106: $envExample = Join-Path $JarvisRoot ".env.example"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:116: Step "VALIDATING JARVIS CONFIGURATION"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:118: $configPath = Join-Path $JarvisRoot "data\config.json"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:129: Write-Host "[CONFIG] Wake phrase: $($config.assistant.wake_phrase)"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:134: $tts = Join-Path $JarvisRoot "models\tts"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:210: Push-Location $JarvisRoot
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:212: & $venvPython -c "import api.server; print('JARVIS backend import: OK')"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:229: Write-Host "[OK] JARVIS configuration validated"
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:237: Write-Host "3. Run start_jarvis.bat."
+D:\Freaky Downloads\project-jarvis-main\setup.ps1:240: Write-Host "PROJECT JARVIS IS READY." -ForegroundColor Green
+D:\Freaky Downloads\project-jarvis-main\start_jarvis.bat:18: set "JARVIS_ROOT=%~dp0"
+D:\Freaky Downloads\project-jarvis-main\start_jarvis.bat:21: if "%JARVIS_ROOT:~-1%"=="\" set "JARVIS_ROOT=%JARVIS_ROOT:~0,-1%"
+D:\Freaky Downloads\project-jarvis-main\start_jarvis.bat:24: set "BACKEND_DIR=%JARVIS_ROOT%"
+D:\Freaky Downloads\project-jarvis-main\start_jarvis.bat:25: set "GUI_DIR=%JARVIS_ROOT%\..\holo-listener-aid"
+D:\Freaky Downloads\project-jarvis-main\start_wake_listener.bat:10: set "JARVIS_ROOT=%~dp0"
+D:\Freaky Downloads\project-jarvis-main\start_wake_listener.bat:13: if "%JARVIS_ROOT:~-1%"=="\" set "JARVIS_ROOT=%JARVIS_ROOT:~0,-1%"
+D:\Freaky Downloads\project-jarvis-main\start_wake_listener.bat:22: echo %JARVIS_ROOT%
+D:\Freaky Downloads\project-jarvis-main\start_wake_listener.bat:25: cd /d "%JARVIS_ROOT%"
+D:\Freaky Downloads\project-jarvis-main\test_voice_backend.py:12: print(" JARVIS BACKEND VOICE TEST")
+D:\Freaky Downloads\project-jarvis-main\test_voice_backend.py:64: print("  Jarvis")
+D:\Freaky Downloads\project-jarvis-main\test_voice_backend.py:65: print("  hello Jarvis")
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:15: from jarvis_wake_listener import WakeWordDetector
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:26: START_JARVIS = os.path.join(
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:28: "start_jarvis.bat",
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:60: print("             JARVIS ALWAYS-ON WAKE LAUNCHER")
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:127: # DO NOT pass wake_phrase here.
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:129: # jarvis_wake_listener.WakeWordDetector loads the
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:132: #     config.settings.get_wake_phrase()
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:147: f"       {self.wake_detector.get_wake_phrase()}"
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:159: # CHECK JARVIS STATUS
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:162: def is_jarvis_running(self) -> bool:
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:165: Determine whether the JARVIS FastAPI/Uvicorn backend
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:211: "[WAKE] JARVIS backend detected."
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:221: "[WAKE] JARVIS backend is not running."
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:233: "[WAKE] Assuming JARVIS is running "
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:250: "[WAKE] Assuming JARVIS is running "
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:257: # LAUNCH JARVIS
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:260: def launch_jarvis(self):
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:297: "[WAKE] Checking whether JARVIS is already running..."
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:300: if self.is_jarvis_running():
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:303: "[WAKE] JARVIS is already running."
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:316: if not os.path.isfile(START_JARVIS):
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:320: "[WAKE] ERROR: start_jarvis.bat was not found."
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:328: f"[WAKE] {START_JARVIS}"
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:344: print("                 JARVIS WAKE DETECTED")
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:349: "[WAKE] Starting JARVIS..."
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:358: START_JARVIS,
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:365: "[WAKE] start_jarvis.bat launched."
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:375: "[WAKE] Failed to start JARVIS:"
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:446: f"{self.wake_detector.get_wake_phrase()}"
+D:\Freaky Downloads\project-jarvis-main\wake_launcher.py:449: self.launch_jarvis()
+D:\Freaky Downloads\project-jarvis-main\web_test.py:8: print("       JARVIS WEB TEST")

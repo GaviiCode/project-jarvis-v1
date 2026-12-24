@@ -1,0 +1,1503 @@
+=== INTENT PARSER ===
+from __future__ import annotations
+
+import re
+from brain.models import Intent
+from dataclasses import dataclass
+from typing import Any
+
+
+# ============================================================
+# INTENT
+# ============================================================
+
+@dataclass
+class Intent:
+    intent: str
+    entities: dict[str, Any]
+    confidence: float = 1.0
+
+
+# ============================================================
+# INTENT PARSER
+# ============================================================
+
+class IntentParser:
+    """
+    Rule-based intent parser for April.
+
+    Supported systems:
+
+        WEB
+        GMAIL
+        SPOTIFY
+        PROVIDERS
+        MEMORY
+        GENERAL CHAT
+
+    The parser intentionally produces normalized MCP tool names.
+    The engine / MCP registry is responsible for resolving aliases
+    to the actual discovered MCP tool names.
+    """
+
+    # ========================================================
+    # INITIALIZATION
+    # ========================================================
+
+    def __init__(self):
+
+        self.provider_aliases = {
+            # Groq
+            "mars": "groq",
+            "flash 2": "groq",
+            "flash2": "groq",
+            "groq": "groq",
+            "groq cloud": "groq",
+
+            # Ollama
+            "flash": "ollama",
+            "ollama": "ollama",
+            "local": "ollama",
+            "local model": "ollama",
+
+            # Gemini
+            "gemini": "gemini",
+            "google": "gemini",
+            "google gemini": "gemini",
+        }
+
+    # ========================================================
+    # PUBLIC PARSE
+    # ========================================================
+
+    def parse(
+        self,
+        message: str,
+    ) -> Intent:
+
+        if message is None:
+
+            return Intent(
+                "chat",
+                {"message": ""},
+                0.0,
+            )
+
+        original = str(message).strip()
+
+        if not original:
+
+            return Intent(
+                "chat",
+                {"message": ""},
+                0.0,
+            )
+
+        text = self._normalize(original)
+
+        # ----------------------------------------------------
+        # Provider
+        # ----------------------------------------------------
+
+        intent = self._parse_provider_switch(
+            original,
+            text,
+        )
+
+        if intent:
+            return intent
+
+        intent = self._parse_provider_status(
+            original,
+            text,
+        )
+
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # Memory
+        # ----------------------------------------------------
+
+        intent = self._parse_memory(
+            original,
+            text,
+        )
+
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # Gmail
+        # ----------------------------------------------------
+
+        intent = self._parse_gmail(
+            original,
+            text,
+        )
+
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # Spotify
+        # ----------------------------------------------------
+
+        intent = self._parse_spotify(
+            original,
+            text,
+        )
+
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # Web
+        # ----------------------------------------------------
+
+        intent = self._parse_web(
+            original,
+            text,
+        )
+
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # General chat
+        # ----------------------------------------------------
+
+        return Intent(
+            intent="chat",
+            entities={
+                "message": original
+            },
+            confidence=1.0,
+        )
+
+    # ========================================================
+    # NORMALIZATION
+    # ========================================================
+
+    @staticmethod
+    def _normalize(
+        text: str,
+    ) -> str:
+
+        text = text.strip().lower()
+
+        # ----------------------------------------------------
+        # FIX: normalize hyphenated/spaced variants that people
+        # actually say/type before any phrase matching happens,
+        # so every existing Gmail pattern below ("read my latest
+        # email", etc.) also matches "e-mail" or "e mail"
+        # without needing every phrase duplicated. Add future
+        # variants here rather than in each individual pattern.
+        # ----------------------------------------------------
+
+        text = text.replace(
+            "e-mail",
+            "email",
+        )
+
+        text = text.replace(
+            "e mail",
+            "email",
+        )
+
+        text = re.sub(
+            r"\s+",
+            " ",
+            text,
+        )
+
+        return text
+
+    # ========================================================
+    # PROVIDER SWITCH
+    # ========================================================
+
+    def _parse_provider_switch(
+        self,
+        original: str,
+        text: str,
+    ):
+
+        patterns = (
+            r"^(?:switch|change|use|select|activate)"
+            r"(?:\s+the)?"
+            r"\s+(?:ai\s+)?(?:model|provider)?"
+            r"\s*(?:to\s+)?(.+?)\s*$",
+
+            r"^(?:switch|change)"
+            r"\s+(?:over\s+)?to\s+(.+?)\s*$",
+        )
+
+        candidate = None
+
+        for pattern in patterns:
+
+            match = re.match(
+                pattern,
+                text,
+                re.IGNORECASE,
+            )
+
+            if match:
+
+                candidate = match.group(1).strip()
+
+                break
+
+        # Also support direct:
+        #
+        # "MARS"
+        # "Flash 2"
+        # "Flash"
+        #
+        # only when explicitly recognizable.
+
+        if candidate is None:
+
+            for alias in sorted(
+                self.provider_aliases,
+                key=len,
+                reverse=True,
+            ):
+
+                if text == alias:
+
+                    candidate = alias
+
+                    break
+
+        if candidate is None:
+            return None
+
+        provider = self.provider_aliases.get(
+            candidate
+        )
+
+        if provider is None:
+
+            return None
+
+        return Intent(
+            intent="switch_provider",
+            entities={
+                "provider": provider,
+                "alias": candidate,
+            },
+            confidence=1.0,
+        )
+
+    # ========================================================
+    # PROVIDER STATUS
+    # ========================================================
+
+    @staticmethod
+    def _parse_provider_status(
+        original: str,
+        text: str,
+    ):
+
+        provider_patterns = (
+            "what provider are you using",
+            "which provider are you using",
+            "what ai provider are you using",
+            "which ai provider are you using",
+            "what provider are you on",
+            "which provider are you on",
+            "what ai are you using",
+            "which ai are you using",
+            "what llm are you using",
+            "which llm are you using",
+            "what model provider are you using",
+        )
+
+        for phrase in provider_patterns:
+
+            if text == phrase:
+
+                return Intent(
+                    intent="current_provider",
+                    entities={},
+                    confidence=1.0,
+                )
+
+        model_patterns = (
+            "what model are you using",
+            "which model are you using",
+            "what ai model are you using",
+            "which ai model are you using",
+            "what model are you running",
+            "which model are you running",
+            "what model is running",
+            "what model is active",
+            "which model is active",
+        )
+
+        for phrase in model_patterns:
+
+            if text == phrase:
+
+                return Intent(
+                    intent="current_model",
+                    entities={},
+                    confidence=1.0,
+                )
+
+        return None
+
+    # ========================================================
+    # MEMORY
+    # ========================================================
+
+    @staticmethod
+    def _parse_memory(
+        original: str,
+        text: str,
+    ):
+
+        remember_patterns = (
+            "remember that ",
+            "remember ",
+            "don't forget that ",
+            "do not forget that ",
+            "keep in mind that ",
+            "keep in mind ",
+        )
+
+        for prefix in remember_patterns:
+
+            if text.startswith(prefix):
+
+                return Intent(
+                    intent="remember",
+                    entities={
+                        "message": original
+                    },
+                    confidence=1.0,
+                )
+
+        summary_patterns = (
+            "who am i",
+            "what do you know about me",
+            "what do you remember about me",
+            "tell me what you remember about me",
+            "show my memory",
+            "show my memories",
+            "show my saved memories",
+            "what do you know about me",
+            "what have you remembered about me",
+        )
+
+        if text in summary_patterns:
+
+            return Intent(
+                intent="memory_summary",
+                entities={
+                    "message": original
+                },
+                confidence=1.0,
+            )
+
+        return None
+
+    # ========================================================
+    # GMAIL
+    # ========================================================
+
+    def _parse_gmail(
+        self,
+        original: str,
+        text: str,
+    ):
+
+        # ----------------------------------------------------
+        # Only consider this an email command at all if the
+        # message actually references email/mail/inbox.
+        # ----------------------------------------------------
+
+        if not self._contains_any(
+            text,
+            (
+                "email",
+                "mail",
+                "inbox",
+            ),
+        ):
+
+            return None
+
+        # ----------------------------------------------------
+        # Send email
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "send an email",
+                "send email",
+                "send a mail",
+                "send mail",
+                "email this",
+                "mail this",
+                "write an email",
+                "write a mail",
+            ),
+        ):
+
+            return self._build_send_email_intent(
+                original,
+                text,
+            )
+
+        # ----------------------------------------------------
+        # Draft email
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "draft an email",
+                "draft email",
+                "draft a mail",
+                "draft mail",
+            ),
+        ):
+
+            return Intent(
+                intent="mcp_tool",
+                entities={
+                    "server": "gmail",
+                    "tool": "draft_email",
+                    "arguments": {
+                        "instruction": original
+                    },
+                },
+                confidence=0.95,
+            )
+
+        # ----------------------------------------------------
+        # FIX: keyword-based classification below, instead of
+        # long lists of exact phrases. This is what actually
+        # fixes "how many unread emails did we get today" -
+        # the old version only matched a fixed list of exact
+        # phrases and had no pattern for the combination of
+        # "unread" + "today" together, so it silently fell
+        # through to plain chat. Any combination of these
+        # keywords now resolves correctly.
+        # ----------------------------------------------------
+
+        has_unread = "unread" in text
+
+        has_today = "today" in text
+
+        wants_count = bool(
+            re.search(
+                r"\bhow many\b|\bnumber of\b|\bcount of\b",
+                text,
+            )
+        )
+
+        wants_who = bool(
+            re.search(
+                r"\bwho\b",
+                text,
+            )
+        )
+
+        wants_latest = self._contains_any(
+            text,
+            (
+                "latest",
+                "most recent",
+                "newest",
+            ),
+        )
+
+        # ----------------------------------------------------
+        # Count queries
+        #
+        # Covers every combination of unread/today, e.g.:
+        #
+        #   "how many emails today"
+        #   "how many unread emails"
+        #   "how many unread emails did we get today"
+        #   "number of unread emails"
+        # ----------------------------------------------------
+
+        if wants_count:
+
+            if has_unread and has_today:
+
+                query = "is:unread after:today"
+
+                label = "unread today"
+
+            elif has_unread:
+
+                query = "is:unread"
+
+                label = "unread"
+
+            elif has_today:
+
+                query = "after:today"
+
+                label = "today"
+
+            else:
+
+                query = "in:inbox"
+
+                label = "in your inbox"
+
+            return self._gmail_search(
+                query=query,
+                max_results=50,
+                action="count",
+                label=label,
+            )
+
+        # ----------------------------------------------------
+        # Who emailed me (today or overall)
+        # ----------------------------------------------------
+
+        if wants_who:
+
+            query = (
+                "after:today"
+                if has_today
+                else "in:inbox"
+            )
+
+            return self._gmail_search(
+                query=query,
+                max_results=50,
+                action="senders",
+            )
+
+        # ----------------------------------------------------
+        # Latest email
+        # ----------------------------------------------------
+
+        if wants_latest:
+
+            return self._gmail_search(
+                query="in:anywhere",
+                max_results=1,
+                action="read_first_result",
+            )
+
+        # ----------------------------------------------------
+        # Plain unread (no count/who/latest matched above)
+        # ----------------------------------------------------
+
+        if has_unread:
+
+            query = (
+                "is:unread after:today"
+                if has_today
+                else "is:unread"
+            )
+
+            return self._gmail_search(
+                query=query,
+                max_results=10,
+                action="summarize_results",
+            )
+
+        # ----------------------------------------------------
+        # Search email
+        # ----------------------------------------------------
+
+        match = re.match(
+            r"^(?:search|find|look for)"
+            r"\s+(?:my\s+)?emails?"
+            r"(?:\s+for|\s+about|\s+containing)?"
+            r"\s+(.+)$",
+            text,
+            re.IGNORECASE,
+        )
+
+        if match:
+
+            query = match.group(1).strip()
+
+            return self._gmail_search(
+                query=query,
+                max_results=10,
+                action="summarize_results",
+            )
+
+        # ----------------------------------------------------
+        # Check emails / inbox (generic catch-all)
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "check my emails",
+                "check my email",
+                "check my mail",
+                "show my emails",
+                "show my email",
+                "show my mail",
+                "check inbox",
+                "check my inbox",
+                "show my inbox",
+                "read my emails",
+                "read my mail",
+                "read my email",
+            ),
+        ):
+
+            return self._gmail_search(
+                query="in:inbox",
+                max_results=10,
+                action="summarize_results",
+            )
+
+        return None
+
+    # ========================================================
+    # GMAIL SEND
+    # ========================================================
+
+    @staticmethod
+    def _build_send_email_intent(
+        original: str,
+        text: str,
+    ):
+
+        # ----------------------------------------------------
+        # Try to extract recipient.
+        #
+        # Examples:
+        #
+        # send an email to john@example.com
+        # send mail to john@example.com saying hello
+        # email john@example.com about the meeting
+        # ----------------------------------------------------
+
+        recipient = None
+
+        email_match = re.search(
+            r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}",
+            original,
+        )
+
+        if email_match:
+
+            recipient = email_match.group(0)
+
+        # ----------------------------------------------------
+        # Extract "saying"
+        # ----------------------------------------------------
+
+        body = ""
+
+        body_match = re.search(
+            r"\b(?:saying|that says|with message|message)\s+(.+)$",
+            original,
+            re.IGNORECASE,
+        )
+
+        if body_match:
+
+            body = body_match.group(1).strip()
+
+        # ----------------------------------------------------
+        # Extract "about"
+        # ----------------------------------------------------
+
+        subject = ""
+
+        subject_match = re.search(
+            r"\babout\s+(.+?)(?:\s+saying\s+|\s+with\s+message\s+|$)",
+            original,
+            re.IGNORECASE,
+        )
+
+        if subject_match:
+
+            subject = subject_match.group(1).strip()
+
+        arguments = {
+            "_jarvis_action": "send_email",
+        }
+
+        if recipient:
+
+            arguments["to"] = recipient
+
+        if subject:
+
+            arguments["subject"] = subject
+
+        if body:
+
+            arguments["body"] = body
+
+        # Preserve the complete natural-language request so
+        # the command layer can ask for missing fields.
+
+        arguments["instruction"] = original
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "gmail",
+                "tool": "send_email",
+                "arguments": arguments,
+            },
+            confidence=0.95,
+        )
+
+    # ========================================================
+    # GMAIL SEARCH BUILDER
+    # ========================================================
+
+    @staticmethod
+    def _gmail_search(
+        query: str,
+        max_results: int = 10,
+        action: str | None = None,
+        label: str | None = None,
+    ):
+
+        arguments = {
+            "query": query,
+            "maxResults": max_results,
+        }
+
+        if action:
+
+            arguments["_jarvis_action"] = action
+
+        if label:
+
+            # FIX: a short human-readable phrase (e.g. "unread
+            # today") used only to build the spoken response in
+            # engine.py / voice_assistant.py. Stripped before
+            # the actual Gmail MCP tool call, same as
+            # _jarvis_action.
+
+            arguments["_jarvis_label"] = label
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "gmail",
+                "tool": "search_emails",
+                "arguments": arguments,
+            },
+            confidence=0.95,
+        )
+
+    # ========================================================
+    # ========================================================
+    # SPOTIFY
+    # ========================================================
+
+    def _parse_spotify(
+        self,
+        original: str,
+        text: str,
+    ):
+
+        # ----------------------------------------------------
+        # Pause
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "pause spotify",
+                "pause the music",
+                "pause music",
+                "pause song",
+                "pause playback",
+                "stop the music",
+            ),
+        ):
+
+            return self._spotify_tool(
+                "pausePlayback"
+            )
+
+        # ----------------------------------------------------
+        # Resume
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "resume spotify",
+                "resume music",
+                "resume the music",
+                "resume playback",
+                "continue music",
+                "continue playing",
+            ),
+        ):
+
+            return self._spotify_tool(
+                "resumePlayback"
+            )
+
+        # ----------------------------------------------------
+        # Next
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "next song",
+                "next track",
+                "skip song",
+                "skip this song",
+                "skip track",
+                "skip to next",
+                "next on spotify",
+            ),
+        ):
+
+            return self._spotify_tool(
+                "skipToNext"
+            )
+
+        # ----------------------------------------------------
+        # Previous
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "previous song",
+                "previous track",
+                "last song",
+                "go back",
+                "skip back",
+                "previous on spotify",
+            ),
+        ):
+
+            return self._spotify_tool(
+                "skipToPrevious"
+            )
+
+        # ----------------------------------------------------
+        # Now playing
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "what is playing",
+                "what's playing",
+                "what song is playing",
+                "what is currently playing",
+                "current song",
+                "current track",
+                "now playing",
+                "what am i listening to",
+            ),
+        ):
+
+            return self._spotify_tool(
+                "getNowPlaying"
+            )
+
+        # ----------------------------------------------------
+        # Playlists
+        # ----------------------------------------------------
+
+        if self._contains_any(
+            text,
+            (
+                "show my playlists",
+                "show playlists",
+                "list my playlists",
+                "list playlists",
+                "my spotify playlists",
+            ),
+        ):
+
+            return self._spotify_tool(
+                "getMyPlaylists"
+            )
+
+        # ----------------------------------------------------
+        # Volume
+        # ----------------------------------------------------
+
+        volume_match = re.search(
+            r"(?:set|change|put)"
+            r"(?:\s+the)?"
+            r"\s+(?:spotify\s+)?volume"
+            r"\s+(?:to\s+)?"
+            r"(\d{1,3})"
+            r"(?:\s*%|\s+percent)?",
+            text,
+            re.IGNORECASE,
+        )
+
+        if volume_match:
+
+            volume = int(
+                volume_match.group(1)
+            )
+
+            volume = max(
+                0,
+                min(
+                    100,
+                    volume,
+                ),
+            )
+
+            return self._spotify_tool(
+                "setVolume",
+                {
+                    "volumePercent": volume
+                },
+            )
+
+        # ----------------------------------------------------
+        # Queue
+        # ----------------------------------------------------
+
+        queue_patterns = (
+            r"^(?:add|put|queue)\s+(.+?)"
+            r"\s+(?:to|into)\s+(?:my\s+)?queue$",
+
+            r"^queue\s+(.+)$",
+        )
+
+        for pattern in queue_patterns:
+
+            match = re.match(
+                pattern,
+                text,
+                re.IGNORECASE,
+            )
+
+            if match:
+
+                query = match.group(1).strip()
+
+                return self._spotify_search(
+                    query=query,
+                    action="queue_first_result",
+                )
+
+        # ----------------------------------------------------
+        # Play
+        # ----------------------------------------------------
+
+        play_patterns = (
+            r"^(?:play|listen to)"
+            r"\s+(.+?)"
+            r"(?:\s+on\s+spotify)?$",
+
+            r"^(?:play|listen)"
+            r"\s+(.+?)"
+            r"\s+spotify$",
+        )
+
+        for pattern in play_patterns:
+
+            match = re.match(
+                pattern,
+                text,
+                re.IGNORECASE,
+            )
+
+            if not match:
+                continue
+
+            query = match.group(1).strip()
+
+            # Avoid treating generic commands as tracks.
+
+            if query in (
+                "music",
+                "spotify",
+                "the music",
+                "song",
+            ):
+
+                return self._spotify_tool(
+                    "resumePlayback"
+                )
+
+            return self._spotify_search(
+                query=query,
+                action="play_first_result",
+            )
+
+        return None
+
+    # ========================================================
+    # SPOTIFY SEARCH
+    # ========================================================
+
+    @staticmethod
+    def _spotify_search(
+        query: str,
+        action: str = "play_first_result",
+    ):
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "spotify",
+                "tool": "searchSpotify",
+                "arguments": {
+                    "query": query,
+                    "type": "track",
+                    "limit": 5,
+                    "offset": 0,
+                    "_jarvis_action": action,
+                },
+            },
+            confidence=0.95,
+        )
+
+    # ========================================================
+    # SPOTIFY TOOL
+    # ========================================================
+
+    @staticmethod
+    def _spotify_tool(
+        tool: str,
+        arguments: dict | None = None,
+    ):
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "spotify",
+                "tool": tool,
+                "arguments": arguments or {},
+            },
+            confidence=0.95,
+        )
+
+    # ========================================================
+    # WEB
+    # ========================================================
+
+    def _parse_web(
+        self,
+        original: str,
+        text: str,
+    ):
+
+        # ----------------------------------------------------
+        # Explicit URL
+        # ----------------------------------------------------
+
+        url_match = re.search(
+            r"(https?://[^\s]+|"
+            r"(?:www\.)?[a-zA-Z0-9-]+"
+            r"\.(?:com|org|net|in|io|dev|ai|co|app)"
+            r"(?:/[^\s]*)?)",
+            original,
+            re.IGNORECASE,
+        )
+
+        # ----------------------------------------------------
+        # Read / summarize / extract a page
+        #
+        # FIX (new): distinct from "open" - the user wants the
+        # page's CONTENT pulled back and read/summarized, not
+        # just a browser tab opened. Maps to the "extract" tool,
+        # which is already aliased to tavily_extract in
+        # engine.py's _resolve_mcp_tool_name().
+        # ----------------------------------------------------
+
+        extract_match = re.match(
+            r"^(?:read|summarize|extract)"
+            r"\s+(?:this\s+|that\s+)?"
+            r"(?:page|website|webpage|article|link|url)?"
+            r"\s*[:\-]?\s*(.+?)\s*$",
+            original,
+            re.IGNORECASE,
+        )
+
+        if extract_match and url_match:
+
+            target = url_match.group(1).strip()
+
+            url = self._normalize_url(
+                target
+            )
+
+            return Intent(
+                intent="mcp_tool",
+                entities={
+                    "server": "web",
+                    "tool": "extract",
+                    "arguments": {
+                        "url": url
+                    },
+                },
+                confidence=0.95,
+            )
+
+        # ----------------------------------------------------
+        # Open / visit / go to
+        # ----------------------------------------------------
+
+        open_match = re.match(
+            r"^(?:open|visit|go to|navigate to)"
+            r"\s+(?:this\s+)?(?:website\s+)?(.+?)\s*$",
+            original,
+            re.IGNORECASE,
+        )
+
+        if open_match:
+
+            target = open_match.group(1).strip()
+
+            # If a URL exists, prefer it.
+
+            if url_match:
+
+                target = url_match.group(1).strip()
+
+            url = self._normalize_url(
+                target
+            )
+
+            return Intent(
+                intent="mcp_tool",
+                entities={
+                    "server": "web",
+                    "tool": "open",
+                    "arguments": {
+                        "url": url
+                    },
+                },
+                confidence=1.0,
+            )
+
+        # ----------------------------------------------------
+        # Bare URL
+        # ----------------------------------------------------
+
+        if url_match and text == url_match.group(1).lower():
+
+            url = self._normalize_url(
+                url_match.group(1)
+            )
+
+            return Intent(
+                intent="mcp_tool",
+                entities={
+                    "server": "web",
+                    "tool": "open",
+                    "arguments": {
+                        "url": url
+                    },
+                },
+                confidence=1.0,
+            )
+
+        # ----------------------------------------------------
+        # Explicit search
+        # ----------------------------------------------------
+
+        search_patterns = (
+            r"^search\s+(?:the\s+)?web\s+for\s+(.+)$",
+
+            r"^search\s+(?:the\s+)?web\s+(.+)$",
+
+            r"^search\s+google\s+for\s+(.+)$",
+
+            r"^search\s+google\s+(.+)$",
+
+            r"^search\s+(.+?)\s+on\s+google$",
+
+            r"^search\s+(.+?)\s+on\s+the\s+web$",
+
+            r"^search\s+(.+?)\s+on\s+web$",
+
+            r"^google\s+(.+)$",
+
+            r"^look\s+up\s+(.+?)\s+on\s+google$",
+
+            r"^look\s+up\s+(.+?)\s+on\s+the\s+web$",
+
+            r"^look\s+up\s+(.+)$",
+        )
+
+        for pattern in search_patterns:
+
+            match = re.match(
+                pattern,
+                text,
+                re.IGNORECASE,
+            )
+
+            if match:
+
+                query = match.group(1).strip()
+
+                # Clean accidental trailing provider words.
+
+                query = re.sub(
+                    r"\s+(?:on\s+)?(?:google|the\s+web|web)$",
+                    "",
+                    query,
+                    flags=re.IGNORECASE,
+                ).strip()
+
+                return self._web_search(
+                    query
+                )
+
+        # ----------------------------------------------------
+        # Natural web-search requests
+        # ----------------------------------------------------
+
+        natural_patterns = (
+            r"^(?:find|look for)"
+            r"\s+(.+?)"
+            r"(?:\s+online|\s+on the internet)$",
+
+            r"^(?:find|look for)"
+            r"\s+(.+)$",
+        )
+
+        for pattern in natural_patterns:
+
+            match = re.match(
+                pattern,
+                text,
+                re.IGNORECASE,
+            )
+
+            if match:
+
+                query = match.group(1).strip()
+
+                if query:
+
+                    return self._web_search(
+                        query
+                    )
+
+        return None
+
+    # ========================================================
+    # WEB SEARCH
+    # ========================================================
+
+    @staticmethod
+    def _web_search(
+        query: str,
+    ):
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "web",
+                "tool": "search",
+                "arguments": {
+                    "query": query
+                },
+            },
+            confidence=1.0,
+        )
+
+    # ========================================================
+    # URL NORMALIZATION
+    # ========================================================
+
+    @staticmethod
+    def _normalize_url(
+        target: str,
+    ) -> str:
+
+        target = target.strip()
+
+        # Remove common punctuation accidentally captured
+        # from spoken/text commands.
+
+        target = target.rstrip(
+            ".,!?;:"
+        )
+
+        if re.match(
+            r"^https?://",
+            target,
+            re.IGNORECASE,
+        ):
+
+            return target
+
+        if target.startswith(
+            "www.",
+        ):
+
+            return (
+                "https://"
+                + target
+            )
+
+        return (
+            "https://"
+            + target
+        )
+
+    # ========================================================
+    # HELPERS
+    # ========================================================
+
+    @staticmethod
+    def _contains_any(
+        text: str,
+        phrases: tuple[str, ...],
+    ) -> bool:
+
+        return any(
+            phrase in text
+            for phrase in phrases
+        )
+
+=== INTENT MODELS ===
+from dataclasses import dataclass, field
+from typing import Any
+
+@dataclass
+class Intent:
+
+    intent: str
+
+    entities: dict = field(default_factory=dict)
+
+    confidence: float = 1.0
+
+=== COMMAND ROUTER FUNCTION MAP ===
+6: class CommandRouter:
+21: def __init__(
+55: def process(
+98: def process_memory(
+123: def handle_memory_summary(
+150: def get_memory_context(
+180: def process_provider(
+243: def process_model(
+297: def process_mcp(
+
+=== COMMAND ROUTER PROCESS METHOD ===
+  50: 
+  51:     # ============================================================
+  52:     # MAIN PROCESSOR
+  53:     # ============================================================
+  54: 
+  55:     def process(
+  56:         self,
+  57:         intent,
+  58:     ):
+  59: 
+  60:         if intent is None:
+  61: 
+  62:             return False, None
+  63: 
+  64:         result = self.process_memory(
+  65:             intent
+  66:         )
+  67: 
+  68:         if result is not None:
+  69:             return result
+  70: 
+  71:         result = self.process_provider(
+  72:             intent
+  73:         )
+  74: 
+  75:         if result is not None:
+  76:             return result
+  77: 
+  78:         result = self.process_model(
+  79:             intent
+  80:         )
+  81: 
+  82:         if result is not None:
+  83:             return result
+  84: 
+  85:         result = self.process_mcp(
+  86:             intent
+  87:         )
+  88: 
+  89:         if result is not None:
+  90:             return result
+  91: 
+  92:         return False, None
+  93: 
+  94:     # ============================================================
+  95:     # MEMORY
+  96:     # ============================================================
+  97: 
+  98:     def process_memory(
+  99:         self,
+ 100:         intent,
+ 101:     ):
+ 102: 
+ 103:         if intent.intent == (
+ 104:             "memory_summary"
+ 105:         ):
+ 106: 
+ 107:             return self.handle_memory_summary(
+ 108:                 intent
+ 109:             )
+ 110: 
+ 111:         handled, response = (
+ 112:             self.memory_commands.process(
+ 113:                 intent
+ 114:             )
+ 115:         )
+ 116: 
+ 117:         if handled:
+ 118: 
+ 119:             return True, response
+ 120: 
+ 121:         return None
+ 122: 
+ 123:     def handle_memory_summary(
+ 124:         self,
+ 125:         intent,
+ 126:     ):
+ 127: 
+ 128:         message = (
+ 129:             intent.entities.get(
+ 130:                 "message",
+ 131:                 "What do you know about me?",
+ 132:             )
+ 133:         )
+ 134: 
+ 135:         memory_context = (
+ 136:             self.memory_commands.get_context(
+ 137:                 message
+ 138:             )
+ 139:         )
+ 140: 
+ 141:         response = (
+ 142:             self.provider_manager.chat(
+ 143:                 message,
+ 144:                 memory_context=memory_context,
+ 145:             )
+ 146:         )
+ 147: 
+ 148:         return True, response
+ 149: 
+ 150:     def get_memory_context(
+ 151:         self,
+ 152:         message,
+ 153:     ):
+ 154: 
+ 155:         if not message:

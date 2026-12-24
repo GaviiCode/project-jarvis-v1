@@ -1,0 +1,754 @@
+﻿========== BACKEND: IMPORTS AND GLOBAL INITIALIZATION ==========
+import threading
+import time
+from datetime import datetime
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from providers.provider_manager import ProviderManager
+
+from voice.voice_assistant import VoiceAssistant
+from voice.wake_word import WakeWordDetector
+
+from config.settings import (
+    get_wake_phrase,
+    set_wake_phrase,
+)
+
+
+# ============================================================
+# JARVIS API
+# ============================================================
+
+app = FastAPI(
+    title="JARVIS API",
+    version="1.0.0",
+)
+
+
+# ============================================================
+# CORS
+# ============================================================
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:8080",
+        "http://localhost:8081",
+        "http://127.0.0.1:8080",
+        "http://127.0.0.1:8081",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ============================================================
+# PROVIDER MANAGER
+# ============================================================
+
+provider_manager = ProviderManager()
+
+
+# ============================================================
+# WAKE WORD
+# ============================================================
+
+try:
+    configured_wake_phrase = get_wake_phrase()
+
+    wake_detector = WakeWordDetector(
+        configured_wake_phrase
+    )
+
+except Exception as error:
+    print()
+    print("=" * 60)
+    print("[WAKE ERROR] Could not load wake configuration")
+    print(error)
+    print("=" * 60)
+
+    raise
+
+
+========== BACKEND: STARTUP EVENT ==========
+# to become active. Setting pending_wake_event before the worker
+# thread starts means voice_worker() wakes itself and speaks the
+# greeting immediately as its very first action, with zero
+# manual/API/curl trigger required.
+#
+# This is registered as a FastAPI startup event (rather than run
+# directly here) because voice_worker() itself isn't defined
+# until later in this file - a startup event only fires after
+# the ENTIRE module, including voice_worker(), has finished
+# loading, so the function is guaranteed to exist by the time
+# this runs. Calling it directly at this point in the file would
+# fail with a NameError.
+#
+# This makes start_jarvis.bat's POST /voice/wake step redundant,
+# though harmless to leave in place - by the time it fires,
+# JARVIS will already be awake, and the endpoint already handles
+# that case cleanly (it just reports the current state).
+# ============================================================
+
+@app.on_event("startup")
+def _auto_start_voice_worker():
+
+    global voice_thread
+
+    if not voice_available:
+
+        print(
+            "[VOICE] Skipping auto-start - "
+            "voice system is unavailable."
+        )
+
+        return
+
+    with voice_lock:
+
+        already_running = (
+            voice_thread is not None
+            and voice_thread.is_alive()
+        )
+
+    if already_running:
+
+        return
+
+    pending_wake_event.set()
+
+    voice_thread = threading.Thread(
+        target=voice_worker,
+        daemon=True,
+        name="JARVIS-Voice-Worker",
+    )
+
+    voice_thread.start()
+
+    print()
+    print("=" * 60)
+    print(
+        "[VOICE] Voice worker auto-started - "
+        "JARVIS will wake and greet immediately."
+    )
+    print("=" * 60)
+
+
+# ============================================================
+# MEMORY CONTEXT HELPER
+
+========== BACKEND: HEALTH ENDPOINT ==========
+
+class WakePhraseRequest(BaseModel):
+    wake_phrase: str
+
+
+# ============================================================
+# HEALTH
+# ============================================================
+
+@app.get("/health")
+def health():
+
+    status = provider_manager.get_status()
+
+    with voice_lock:
+
+        return {
+            "status": "online",
+
+            "provider": status["provider"],
+
+            "model": status["model"],
+
+            "mode": status["mode"],
+
+            "primary": status["primary"],
+
+            "fallback": status["fallback"],
+
+            "providers": status["available_providers"],
+
+========== PROVIDER MANAGER: INITIALIZATION ==========
+from __future__ import annotations
+
+from core.config import Config
+from core.personality import JarvisPersonality
+
+from providers.gemini_provider import GeminiProvider
+from providers.groq_provider import GroqProvider
+from providers.ollama_provider import OllamaProvider
+from providers.model_manager import ModelManager
+
+
+class ProviderManager:
+    """
+    Central AI provider manager for JARVIS.
+
+    Providers:
+        - Groq
+        - Ollama
+        - Gemini
+
+    Default configuration:
+
+        Primary:
+            Groq
+
+        Fallback:
+            Ollama
+
+        Manual:
+            Gemini
+
+    Responsibilities:
+        - Provider initialization
+        - Primary/fallback routing
+        - Manual provider switching
+        - Automatic provider mode
+        - Normal chat
+        - Universal streaming
+        - Personality
+        - Memory context
+        - Provider status
+        - Model management
+    """
+
+    # ============================================================
+    # INITIALIZATION
+    # ============================================================
+
+    def __init__(self):
+
+        print()
+        print("[PROVIDER] Initializing ProviderManager...")
+
+        # --------------------------------------------------------
+        # CONFIG
+        # --------------------------------------------------------
+
+        self.config = Config()
+
+        # --------------------------------------------------------
+        # PERSONALITY
+        # --------------------------------------------------------
+
+        self.personality = JarvisPersonality()
+
+        print(
+            f"[PERSONALITY] "
+            f"{self.personality.get_name()} personality loaded."
+        )
+
+        # --------------------------------------------------------
+        # PROVIDER CONFIGURATION
+        # --------------------------------------------------------
+
+        self.primary_name = self._get_config(
+            "provider",
+            "primary",
+            "groq",
+        )
+
+        self.fallback_name = self._get_config(
+            "provider",
+            "fallback",
+            "ollama",
+        )
+
+        self.auto_switch = self._get_config(
+            "provider",
+            "auto_switch",
+            True,
+        )
+
+        self.primary_name = str(
+            self.primary_name
+        ).strip().lower()
+
+        self.fallback_name = str(
+            self.fallback_name
+        ).strip().lower()
+
+        self.auto_switch = bool(
+            self.auto_switch
+        )
+
+        # --------------------------------------------------------
+        # PROVIDERS
+        # --------------------------------------------------------
+
+        print("[PROVIDER] Loading providers...")
+
+        self.providers = {
+
+            "groq": GroqProvider(
+                model=self._get_config(
+                    "groq",
+                    "model",
+                    "openai/gpt-oss-20b",
+                )
+            ),
+
+            "ollama": OllamaProvider(
+                model=self._get_config(
+                    "ollama",
+                    "model",
+                    "llama3:latest",
+                )
+            ),
+
+            "gemini": GeminiProvider(
+                model=self._get_config(
+                    "gemini",
+                    "model",
+                    "gemini-flash-latest",
+                )
+            ),
+        }
+
+        # --------------------------------------------------------
+        # VALIDATE CONFIGURATION
+        # --------------------------------------------------------
+
+        self._validate_provider_configuration()
+
+        # --------------------------------------------------------
+        # PROVIDER REFERENCES
+        # --------------------------------------------------------
+
+        self.primary_provider = (
+            self.providers[
+                self.primary_name
+            ]
+        )
+
+        self.fallback_provider = (
+            self.providers[
+
+========== STARTUP LAUNCHER ==========
+```bat
+@echo off
+setlocal EnableExtensions EnableDelayedExpansion
+
+title PROJECT APRIL LAUNCHER
+
+echo.
+echo ============================================================
+echo                    PROJECT APRIL
+echo ============================================================
+echo.
+
+REM ============================================================
+REM PORTABLE PROJECT PATHS
+REM ============================================================
+
+REM %~dp0 = directory containing this BAT file
+set "JARVIS_ROOT=%~dp0"
+
+REM Remove trailing backslash
+if "%JARVIS_ROOT:~-1%"=="\" set "JARVIS_ROOT=%JARVIS_ROOT:~0,-1%"
+
+REM GUI is expected to be beside the APRIL folder
+set "BACKEND_DIR=%JARVIS_ROOT%"
+set "GUI_DIR=%JARVIS_ROOT%\..\holo-listener-aid"
+
+REM Normalize GUI path
+for %%I in ("%GUI_DIR%") do set "GUI_DIR=%%~fI"
+
+REM Use the project's virtual environment Python
+set "PYTHON_EXE=%BACKEND_DIR%\.venv\Scripts\python.exe"
+
+REM ============================================================
+REM CONFIGURATION
+REM ============================================================
+
+set "BACKEND_HOST=127.0.0.1"
+set "BACKEND_PORT=8000"
+
+set "GUI_HOST=127.0.0.1"
+set "GUI_PORT=8080"
+
+REM ============================================================
+REM CHECK DIRECTORIES / RUNTIMES
+REM ============================================================
+
+echo [APRIL] Project root:
+echo %BACKEND_DIR%
+echo.
+
+echo [APRIL] GUI directory:
+echo %GUI_DIR%
+echo.
+
+echo [APRIL] Python:
+echo %PYTHON_EXE%
+echo.
+
+echo [APRIL] Checking directories and runtime...
+echo.
+
+if not exist "%BACKEND_DIR%" (
+    echo [ERROR] Backend directory does not exist:
+    echo %BACKEND_DIR%
+    echo.
+    pause
+    exit /b 1
+)
+
+if not exist "%GUI_DIR%" (
+    echo [ERROR] GUI directory does not exist:
+    echo %GUI_DIR%
+    echo.
+    echo [ERROR] Expected the GUI to be located beside the APRIL folder.
+    echo.
+    pause
+    exit /b 1
+)
+
+if not exist "%PYTHON_EXE%" (
+    echo [ERROR] APRIL virtual environment Python was not found:
+    echo %PYTHON_EXE%
+    echo.
+    echo [ERROR] Create the virtual environment and install requirements first.
+    echo.
+    pause
+    exit /b 1
+)
+
+echo [APRIL] Backend directory OK.
+echo [APRIL] GUI directory OK.
+echo [APRIL] Virtual environment Python OK.
+echo.
+
+REM ============================================================
+REM CHECK BACKEND
+REM ============================================================
+
+echo ============================================================
+echo                    CHECKING BACKEND
+echo ============================================================
+echo.
+
+curl.exe -s --max-time 2 ^
+-o NUL ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/health
+
+if %ERRORLEVEL% EQU 0 (
+    echo [BACKEND] Already running.
+    goto BACKEND_READY
+)
+
+echo [BACKEND] Not running.
+echo.
+
+REM ============================================================
+REM START BACKEND
+REM ============================================================
+
+echo ============================================================
+echo                    STARTING BACKEND
+echo ============================================================
+echo.
+
+echo [BACKEND] Directory:
+echo %BACKEND_DIR%
+echo.
+
+echo [BACKEND] Python:
+echo %PYTHON_EXE%
+echo.
+
+echo [BACKEND] Starting FastAPI / Uvicorn...
+echo.
+
+start "APRIL BACKEND" /D "%BACKEND_DIR%" cmd /k ^
+""%PYTHON_EXE%" -m uvicorn api.server:app --host %BACKEND_HOST% --port %BACKEND_PORT%"
+
+echo [BACKEND] Process launched.
+echo.
+
+REM ============================================================
+REM WAIT FOR BACKEND
+REM ============================================================
+
+echo ============================================================
+echo                    WAITING FOR BACKEND
+echo ============================================================
+echo.
+
+set /a BACKEND_ATTEMPTS=0
+
+:WAIT_BACKEND
+
+set /a BACKEND_ATTEMPTS+=1
+
+curl.exe -s --max-time 2 ^
+-o NUL ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/health
+
+if %ERRORLEVEL% EQU 0 (
+    echo.
+    echo [BACKEND] BACKEND IS READY.
+    goto BACKEND_READY
+)
+
+echo [BACKEND] Waiting... !BACKEND_ATTEMPTS!/60
+
+if !BACKEND_ATTEMPTS! GEQ 60 (
+    echo.
+    echo ============================================================
+    echo              BACKEND FAILED TO START
+    echo ============================================================
+    echo.
+    echo Check the APRIL BACKEND terminal for the error.
+    echo.
+    pause
+    exit /b 1
+)
+
+timeout /t 1 /nobreak >nul
+
+goto WAIT_BACKEND
+
+REM ============================================================
+REM BACKEND READY
+REM ============================================================
+
+:BACKEND_READY
+
+echo.
+echo ============================================================
+echo                    BACKEND READY
+echo ============================================================
+echo.
+
+echo [BACKEND] http://%BACKEND_HOST%:%BACKEND_PORT%
+echo.
+
+echo [BACKEND] Health check successful.
+echo.
+
+REM ============================================================
+REM CHECK GUI
+REM ============================================================
+
+echo ============================================================
+echo                     CHECKING GUI
+echo ============================================================
+echo.
+
+curl.exe -s --max-time 2 ^
+-o NUL ^
+http://%GUI_HOST%:%GUI_PORT%
+
+if %ERRORLEVEL% EQU 0 (
+    echo [GUI] Already running.
+    goto GUI_READY
+)
+
+echo [GUI] Not running.
+echo.
+
+REM ============================================================
+REM START GUI
+REM ============================================================
+
+echo ============================================================
+echo                     STARTING GUI
+echo ============================================================
+echo.
+
+echo [GUI] Directory:
+echo %GUI_DIR%
+echo.
+
+echo [GUI] Starting Vite...
+echo.
+
+start "APRIL GUI" /D "%GUI_DIR%" cmd /k ^
+"npm.cmd run dev -- --host %GUI_HOST% --port %GUI_PORT%"
+
+echo [GUI] Process launched.
+echo.
+
+REM ============================================================
+REM WAIT FOR GUI
+REM ============================================================
+
+echo ============================================================
+echo                     WAITING FOR GUI
+echo ============================================================
+echo.
+
+set /a GUI_ATTEMPTS=0
+
+:WAIT_GUI
+
+set /a GUI_ATTEMPTS+=1
+
+curl.exe -s --max-time 2 ^
+-o NUL ^
+http://%GUI_HOST%:%GUI_PORT%
+
+if %ERRORLEVEL% EQU 0 (
+    echo.
+    echo [GUI] GUI IS READY.
+    goto GUI_READY
+)
+
+echo [GUI] Waiting... !GUI_ATTEMPTS!/60
+
+if !GUI_ATTEMPTS! GEQ 60 (
+    echo.
+    echo ============================================================
+    echo                 GUI FAILED TO START
+    echo ============================================================
+    echo.
+    echo Check the APRIL GUI terminal for the error.
+    echo.
+    pause
+    exit /b 1
+)
+
+timeout /t 1 /nobreak >nul
+
+goto WAIT_GUI
+
+REM ============================================================
+REM GUI READY
+REM ============================================================
+
+:GUI_READY
+
+echo.
+echo ============================================================
+echo                    APRIL IS READY
+echo ============================================================
+echo.
+
+echo [BACKEND]
+echo http://%BACKEND_HOST%:%BACKEND_PORT%
+echo.
+
+echo [GUI]
+echo http://%GUI_HOST%:%GUI_PORT%
+echo.
+
+echo [VOICE]
+echo Voice system initialized by the backend.
+echo.
+
+REM ============================================================
+REM OPEN GUI
+REM ============================================================
+
+echo ============================================================
+echo                  OPENING APRIL GUI
+echo ============================================================
+echo.
+
+start "" "http://%GUI_HOST%:%GUI_PORT%"
+
+echo [APRIL] GUI opened.
+echo.
+
+REM ============================================================
+REM WAIT FOR GUI/BACKEND TO FULLY SETTLE
+REM ============================================================
+
+echo ============================================================
+echo              WAITING FOR APRIL TO INITIALIZE
+echo ============================================================
+echo.
+
+echo [APRIL] Allowing voice system to initialize...
+timeout /t 3 /nobreak >nul
+
+echo [APRIL] Initialization wait complete.
+echo.
+
+REM ============================================================
+REM AUTOMATICALLY WAKE APRIL
+REM ============================================================
+
+echo ============================================================
+echo                 AUTOMATIC APRIL WAKE
+echo ============================================================
+echo.
+
+echo [APRIL] Sending automatic wake command...
+echo.
+
+curl.exe -s --max-time 30 ^
+-X POST ^
+-H "Content-Type: application/json" ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/voice/wake ^
+-o NUL
+
+if %ERRORLEVEL% EQU 0 (
+    echo.
+    echo [APRIL] Automatic wake command sent successfully.
+    echo [APRIL] APRIL should now be AWAKE.
+    echo.
+) else (
+    echo.
+    echo [APRIL] WARNING: Automatic wake command failed.
+    echo.
+    echo [APRIL] The backend may still be initializing.
+    echo.
+)
+
+REM ============================================================
+REM VERIFY APRIL STATE
+REM ============================================================
+
+echo ============================================================
+echo                 VERIFYING APRIL STATE
+echo ============================================================
+echo.
+
+timeout /t 2 /nobreak >nul
+
+curl.exe -s --max-time 5 ^
+http://%BACKEND_HOST%:%BACKEND_PORT%/voice/status
+
+echo.
+echo.
+
+REM ============================================================
+REM FINISHED
+REM ============================================================
+
+echo ============================================================
+echo                  PROJECT APRIL ONLINE
+echo ============================================================
+echo.
+
+echo [APRIL] Backend : ONLINE
+echo [APRIL] GUI     : ONLINE
+echo [APRIL] Voice   : INITIALIZED
+echo [APRIL] Wake    : AUTOMATIC
+echo.
+
+echo ============================================================
+echo              APRIL IS READY FOR COMMANDS
+echo ============================================================
+echo.
+
+echo You do NOT need to say "April" to wake it.
+echo April has been automatically awakened.
+echo.
+
+echo [APRIL] Launcher finished.
+echo Backend and GUI are running in their own windows.
+echo.
+
+endlocal
+exit /b 0
+```

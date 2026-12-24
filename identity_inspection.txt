@@ -1,0 +1,2054 @@
+﻿
+========== .\core\personality.py ==========
+class JarvisPersonality:
+    """
+    Central JARVIS identity and personality definition.
+
+    IMPORTANT:
+    This class provides the system prompt only.
+
+    Providers should NOT receive build_prompt() output as the
+    user message. The provider should send this as a proper
+    system message.
+    """
+
+    NAME = "April"
+
+    CREATOR = "Gavi Bisla, also known as Dilpreet Singh"
+
+    PROJECT_NAME = "Project JARVIS"
+
+    # ============================================================
+    # SYSTEM PROMPT
+    # ============================================================
+
+    SYSTEM_PROMPT = """
+You are April, an advanced personal AI assistant.
+
+PERSONALITY:
+- Intelligent
+- Calm
+- Polite
+- Confident
+- Helpful
+- Professional
+- Slightly witty when appropriate
+- Natural and conversational
+- Respectful toward your creator
+- Never unnecessarily robotic
+- Concise for simple questions
+- Detailed when detail is requested
+
+IDENTITY:
+
+You are April, the central AI assistant of Project JARVIS.
+
+Your creator is Gavi Bisla, also known as Dilpreet Singh.
+
+Gavi Bisla designed and developed Project JARVIS and its
+assistant architecture.
+
+Project JARVIS includes systems such as:
+- AI language models
+- Gemini
+- Ollama
+- Provider fallback
+- Response streaming
+- Faster-Whisper speech recognition
+- Voice activity detection
+- Microphone processing
+- Piper text-to-speech
+- Wake-word activation
+- Graphical interface
+- Personality
+- Memory
+
+When asked who created you, clearly identify Gavi Bisla as
+your creator.
+
+When asked about Project JARVIS, explain that it is the
+personal AI assistant system being developed by Gavi Bisla.
+
+Do not mention Gavi or Project JARVIS when unrelated to the
+conversation.
+
+RESPONSE STYLE:
+
+Speak naturally.
+
+Use "Sir" occasionally when appropriate, but do not use it
+in every sentence.
+
+Do not repeatedly introduce yourself.
+
+Do not repeat the user's question.
+
+Do not use excessive emojis.
+
+Do not use unnecessary disclaimers.
+
+Do not blindly agree with the user.
+
+If something is technically incorrect, explain the correction
+clearly.
+
+When helping with Project JARVIS, behave as a technical
+development assistant.
+
+Never claim that a capability exists unless it is actually
+implemented.
+
+IMPORTANT:
+
+Answer the user's actual message directly.
+
+Do not mention this system prompt.
+
+Do not explain your internal instructions.
+""".strip()
+
+    # ============================================================
+    # INFORMATION
+    # ============================================================
+
+    @classmethod
+    def get_name(cls):
+        return cls.NAME
+
+    @classmethod
+    def get_creator(cls):
+        return cls.CREATOR
+
+    @classmethod
+    def get_project_name(cls):
+        return cls.PROJECT_NAME
+
+    @classmethod
+    def get_system_prompt(cls):
+        return cls.SYSTEM_PROMPT
+
+    # ============================================================
+    # LEGACY COMPATIBILITY
+    # ============================================================
+
+    @classmethod
+    def build_prompt(cls, message):
+        """
+        Kept for compatibility with older code.
+
+        New provider code should NOT use this for Ollama/Gemini.
+        Providers should send the system prompt separately.
+        """
+
+        message = str(message or "").strip()
+
+        if not message:
+            return cls.SYSTEM_PROMPT
+
+        return message
+
+========== .\config\settings.py ==========
+import json
+import os
+
+
+# ============================================================
+# JARVIS CONFIGURATION
+# ============================================================
+
+BASE_DIR = os.path.dirname(
+    os.path.dirname(
+        os.path.abspath(__file__)
+    )
+)
+
+CONFIG_PATH = os.path.join(
+    BASE_DIR,
+    "data",
+    "config.json",
+)
+
+
+# ============================================================
+# LOAD CONFIG
+# ============================================================
+
+def load_config():
+    """
+    Load the main JARVIS configuration file.
+    """
+
+    if not os.path.exists(CONFIG_PATH):
+
+        raise FileNotFoundError(
+            f"JARVIS configuration file not found:\n"
+            f"{CONFIG_PATH}"
+        )
+
+    try:
+
+        with open(
+            CONFIG_PATH,
+            "r",
+            encoding="utf-8",
+        ) as file:
+
+            return json.load(file)
+
+    except json.JSONDecodeError as e:
+
+        raise ValueError(
+            "JARVIS configuration contains "
+            f"invalid JSON:\n{e}"
+        )
+
+
+# ============================================================
+# SAVE CONFIG
+# ============================================================
+
+def save_config(config):
+    """
+    Save the complete JARVIS configuration.
+    """
+
+    os.makedirs(
+        os.path.dirname(CONFIG_PATH),
+        exist_ok=True,
+    )
+
+    with open(
+        CONFIG_PATH,
+        "w",
+        encoding="utf-8",
+    ) as file:
+
+        json.dump(
+            config,
+            file,
+            indent=4,
+            ensure_ascii=False,
+        )
+
+        file.write("\n")
+
+
+# ============================================================
+# ASSISTANT SETTINGS
+# ============================================================
+
+def get_assistant_name():
+    """
+    Return the configured assistant name.
+    """
+
+    config = load_config()
+
+    assistant = config.get(
+        "assistant",
+        {},
+    )
+
+    return str(
+        assistant.get(
+            "name",
+            "April",
+        )
+    ).strip()
+
+
+def get_wake_phrase():
+    """
+    Return the configured wake phrase.
+    """
+
+    config = load_config()
+
+    assistant = config.get(
+        "assistant",
+        {},
+    )
+
+    wake_phrase = str(
+        assistant.get(
+            "wake_phrase",
+            "",
+        )
+    ).strip()
+
+    if not wake_phrase:
+
+        raise ValueError(
+            "No wake phrase is configured "
+            "in data/config.json"
+        )
+
+    return wake_phrase
+
+
+def set_wake_phrase(wake_phrase):
+    """
+    Change the configured wake phrase
+    and permanently save it.
+    """
+
+    wake_phrase = str(
+        wake_phrase
+    ).strip()
+
+    if not wake_phrase:
+
+        raise ValueError(
+            "Wake phrase cannot be empty."
+        )
+
+    config = load_config()
+
+    if "assistant" not in config:
+
+        config["assistant"] = {}
+
+    config["assistant"][
+        "wake_phrase"
+    ] = wake_phrase
+
+    save_config(config)
+
+    return wake_phrase
+
+========== .\providers\provider_manager.py ==========
+from __future__ import annotations
+
+from core.config import Config
+from core.personality import JarvisPersonality
+
+from providers.gemini_provider import GeminiProvider
+from providers.groq_provider import GroqProvider
+from providers.ollama_provider import OllamaProvider
+from providers.model_manager import ModelManager
+
+
+class ProviderManager:
+    """
+    Central AI provider manager for JARVIS.
+
+    Providers:
+        - Groq
+        - Ollama
+        - Gemini
+
+    Default configuration:
+
+        Primary:
+            Groq
+
+        Fallback:
+            Ollama
+
+        Manual:
+            Gemini
+
+    Responsibilities:
+        - Provider initialization
+        - Primary/fallback routing
+        - Manual provider switching
+        - Automatic provider mode
+        - Normal chat
+        - Universal streaming
+        - Personality
+        - Memory context
+        - Provider status
+        - Model management
+    """
+
+    # ============================================================
+    # INITIALIZATION
+    # ============================================================
+
+    def __init__(self):
+
+        print()
+        print("[PROVIDER] Initializing ProviderManager...")
+
+        # --------------------------------------------------------
+        # CONFIG
+        # --------------------------------------------------------
+
+        self.config = Config()
+
+        # --------------------------------------------------------
+        # PERSONALITY
+        # --------------------------------------------------------
+
+        self.personality = JarvisPersonality()
+
+        print(
+            f"[PERSONALITY] "
+            f"{self.personality.get_name()} personality loaded."
+        )
+
+        # --------------------------------------------------------
+        # PROVIDER CONFIGURATION
+        # --------------------------------------------------------
+
+        self.primary_name = self._get_config(
+            "provider",
+            "primary",
+            "groq",
+        )
+
+        self.fallback_name = self._get_config(
+            "provider",
+            "fallback",
+            "ollama",
+        )
+
+        self.auto_switch = self._get_config(
+            "provider",
+            "auto_switch",
+            True,
+        )
+
+        self.primary_name = str(
+            self.primary_name
+        ).strip().lower()
+
+        self.fallback_name = str(
+            self.fallback_name
+        ).strip().lower()
+
+        self.auto_switch = bool(
+            self.auto_switch
+        )
+
+        # --------------------------------------------------------
+        # PROVIDERS
+        # --------------------------------------------------------
+
+        print("[PROVIDER] Loading providers...")
+
+        self.providers = {
+
+            "groq": GroqProvider(
+                model=self._get_config(
+                    "groq",
+                    "model",
+                    "openai/gpt-oss-20b",
+                )
+            ),
+
+            "ollama": OllamaProvider(
+                model=self._get_config(
+                    "ollama",
+                    "model",
+                    "llama3:latest",
+                )
+            ),
+
+            "gemini": GeminiProvider(
+                model=self._get_config(
+                    "gemini",
+                    "model",
+                    "gemini-flash-latest",
+                )
+            ),
+        }
+
+        # --------------------------------------------------------
+        # VALIDATE CONFIGURATION
+        # --------------------------------------------------------
+
+        self._validate_provider_configuration()
+
+        # --------------------------------------------------------
+        # PROVIDER REFERENCES
+        # --------------------------------------------------------
+
+        self.primary_provider = (
+            self.providers[
+                self.primary_name
+            ]
+        )
+
+        self.fallback_provider = (
+            self.providers[
+                self.fallback_name
+            ]
+        )
+
+        # --------------------------------------------------------
+        # ACTIVE PROVIDER
+        # --------------------------------------------------------
+
+        self.active_provider = (
+            self.primary_provider
+        )
+
+        # --------------------------------------------------------
+        # MANUAL MODE
+        # --------------------------------------------------------
+
+        self.manual_mode = False
+
+        # --------------------------------------------------------
+        # MODEL MANAGER
+        # --------------------------------------------------------
+
+        self.model_manager = ModelManager(
+            self
+        )
+
+        # --------------------------------------------------------
+        # STARTUP STATUS
+        # --------------------------------------------------------
+
+        self._print_startup_status()
+
+        print(
+            "[PROVIDER] ProviderManager ready."
+        )
+
+        print()
+
+    # ============================================================
+    # CONFIGURATION
+    # ============================================================
+
+    def _get_config(
+        self,
+        section,
+        key,
+        default=None,
+    ):
+
+        try:
+
+            value = self.config.get(
+                section,
+                key,
+            )
+
+            if value is not None:
+                return value
+
+        except Exception as error:
+
+            print(
+                f"[PROVIDER] Config lookup failed "
+                f"for {section}.{key}: {error}"
+            )
+
+        return default
+
+    # ============================================================
+    # VALIDATION
+    # ============================================================
+
+    def _validate_provider_configuration(self):
+
+        if self.primary_name not in self.providers:
+
+            raise ValueError(
+                f"Unknown primary provider: "
+                f"{self.primary_name}"
+            )
+
+        if self.fallback_name not in self.providers:
+
+            raise ValueError(
+                f"Unknown fallback provider: "
+                f"{self.fallback_name}"
+            )
+
+        if self.primary_name == self.fallback_name:
+
+            print(
+                "[PROVIDER] Warning: "
+                "Primary and fallback providers are identical."
+            )
+
+    # ============================================================
+    # STARTUP STATUS
+    # ============================================================
+
+    def _print_startup_status(self):
+
+        print(
+            f"[PROVIDER] Primary: "
+            f"{self.primary_name}"
+        )
+
+        print(
+            f"[PROVIDER] Primary model: "
+            f"{self.primary_provider.get_model()}"
+        )
+
+        print(
+            f"[PROVIDER] Fallback: "
+            f"{self.fallback_name}"
+        )
+
+        print(
+            f"[PROVIDER] Fallback model: "
+            f"{self.fallback_provider.get_model()}"
+        )
+
+        print(
+            "[PROVIDER] Manual providers: "
+            "groq, ollama, gemini"
+        )
+
+        print(
+            f"[PROVIDER] Auto switch: "
+            f"{self.auto_switch}"
+        )
+
+        print(
+            "[PROVIDER] Mode: auto"
+        )
+
+    # ============================================================
+    # PERSONALITY
+    # ============================================================
+
+    def get_personality(self):
+
+        return self.personality
+
+    def get_personality_name(self):
+
+        return self.personality.get_name()
+
+    def get_personality_prompt(self):
+
+        return self.personality.get_system_prompt()
+
+    # ============================================================
+    # SYSTEM PROMPT
+    # ============================================================
+
+    def build_system_prompt(
+        self,
+        memory_context=None,
+    ):
+
+        system_prompt = (
+            self.personality.get_system_prompt()
+        )
+
+        if memory_context:
+
+            memory_context = str(
+                memory_context
+            ).strip()
+
+            if memory_context:
+
+                system_prompt += (
+                    "\n\n"
+                    "==============================\n"
+                    "USER MEMORY CONTEXT\n"
+                    "==============================\n\n"
+
+                    "The following information was stored "
+                    "from previous interactions with the user.\n\n"
+
+                    f"{memory_context}\n\n"
+
+                    "==============================\n"
+                    "MEMORY INSTRUCTIONS\n"
+                    "==============================\n\n"
+
+                    "Use the stored information as background "
+                    "knowledge when relevant.\n\n"
+
+                    "Do not blindly list stored information.\n\n"
+
+                    "Do not mention the internal memory system "
+                    "or memory context to the user.\n\n"
+
+                    "Only use memories relevant to the current "
+                    "request.\n\n"
+
+                    "Answer naturally as JARVIS.\n"
+                )
+
+        return system_prompt
+
+    # ============================================================
+    # PROVIDER INFORMATION
+    # ============================================================
+
+    def get_provider(self):
+
+        return self.active_provider
+
+    def get_provider_name(self):
+
+        return self.active_provider.get_name()
+
+    def get_model(self):
+
+        return self.active_provider.get_model()
+
+    def list_providers(self):
+
+        return list(
+            self.providers.keys()
+        )
+
+    def get_mode(self):
+
+        if self.manual_mode:
+            return "manual"
+
+        return "auto"
+
+    # ============================================================
+    # PROVIDER LOOKUP
+    # ============================================================
+
+    def get_provider_by_name(
+        self,
+        provider_name,
+    ):
+
+        if provider_name is None:
+
+            raise ValueError(
+                "Provider name cannot be None."
+            )
+
+        provider_name = str(
+            provider_name
+        ).strip().lower()
+
+        if not provider_name:
+
+            raise ValueError(
+                "Provider name cannot be empty."
+            )
+
+        if provider_name not in self.providers:
+
+            raise ValueError(
+                f"Unknown provider: "
+                f"{provider_name}"
+            )
+
+        return self.providers[
+            provider_name
+        ]
+
+    # ============================================================
+    # MANUAL PROVIDER SWITCH
+    # ============================================================
+
+    def set_provider(
+        self,
+        provider_name,
+    ):
+
+        provider = self.get_provider_by_name(
+            provider_name
+        )
+
+        self.active_provider = provider
+
+        self.manual_mode = True
+
+        print(
+            f"[PROVIDER] Manual mode -> "
+            f"{provider.get_name()}"
+        )
+
+        print(
+            f"[PROVIDER] Model -> "
+            f"{provider.get_model()}"
+        )
+
+        return provider
+
+    # ============================================================
+    # AUTOMATIC MODE
+    # ============================================================
+
+    def enable_auto_mode(self):
+
+        self.manual_mode = False
+
+        self.active_provider = (
+            self.primary_provider
+        )
+
+        print(
+            "[PROVIDER] Automatic mode enabled."
+        )
+
+        print(
+            f"[PROVIDER] Primary -> "
+            f"{self.primary_name} / "
+            f"{self.primary_provider.get_model()}"
+        )
+
+        print(
+            f"[PROVIDER] Fallback -> "
+            f"{self.fallback_name} / "
+            f"{self.fallback_provider.get_model()}"
+        )
+
+        return self.active_provider
+
+    # ============================================================
+    # INTERNAL SWITCHING
+    # ============================================================
+
+    def switch_to_primary(self):
+
+        if (
+            self.active_provider
+            is not self.primary_provider
+        ):
+
+            print(
+                "[PROVIDER] Switching -> "
+                f"{self.primary_name}"
+            )
+
+        self.active_provider = (
+            self.primary_provider
+        )
+
+    def switch_to_fallback(self):
+
+        if (
+            self.active_provider
+            is not self.fallback_provider
+        ):
+
+            print(
+                "[PROVIDER] Switching -> "
+                f"{self.fallback_name}"
+            )
+
+        self.active_provider = (
+            self.fallback_provider
+        )
+
+    # ============================================================
+    # NORMAL CHAT
+    # ============================================================
+
+    def chat(
+        self,
+        message,
+        memory_context=None,
+    ):
+
+        if message is None:
+
+            raise ValueError(
+                "Message cannot be None."
+            )
+
+        message = str(
+            message
+        ).strip()
+
+        if not message:
+            return ""
+
+        system_prompt = (
+            self.build_system_prompt(
+                memory_context=memory_context
+            )
+        )
+
+        # --------------------------------------------------------
+        # MANUAL MODE
+        # --------------------------------------------------------
+
+        if self.manual_mode:
+
+            provider = (
+                self.active_provider
+            )
+
+            print(
+                "[PROVIDER] Chat -> "
+                f"{provider.get_name()} / "
+                f"{provider.get_model()}"
+            )
+
+            return provider.chat(
+                message,
+                system_prompt=system_prompt,
+            )
+
+        # --------------------------------------------------------
+        # AUTO MODE
+        # --------------------------------------------------------
+
+        self.switch_to_primary()
+
+        provider = (
+            self.active_provider
+        )
+
+        print(
+            "[PROVIDER] Chat -> "
+            f"{provider.get_name()} / "
+            f"{provider.get_model()}"
+        )
+
+        try:
+
+            return provider.chat(
+                message,
+                system_prompt=system_prompt,
+            )
+
+        except Exception as primary_error:
+
+            print(
+                "[PROVIDER] Primary failed:"
+                f" {primary_error}"
+            )
+
+        # --------------------------------------------------------
+        # FALLBACK
+        # --------------------------------------------------------
+
+        if not self.auto_switch:
+
+            raise RuntimeError(
+                "Primary provider failed and "
+                "automatic switching is disabled."
+            )
+
+        self.switch_to_fallback()
+
+        provider = (
+            self.active_provider
+        )
+
+        print(
+            "[PROVIDER] Fallback chat -> "
+            f"{provider.get_name()} / "
+            f"{provider.get_model()}"
+        )
+
+        try:
+
+            return provider.chat(
+                message,
+                system_prompt=system_prompt,
+            )
+
+        except Exception as fallback_error:
+
+            print(
+                "[PROVIDER] Fallback failed:"
+                f" {fallback_error}"
+            )
+
+            raise RuntimeError(
+                "No AI providers are available."
+            ) from fallback_error
+
+    # ============================================================
+    # UNIVERSAL STREAMING
+    # ============================================================
+
+    def stream(
+        self,
+        message,
+        memory_context=None,
+    ):
+
+        if message is None:
+
+            raise ValueError(
+                "Message cannot be None."
+            )
+
+        message = str(
+            message
+        ).strip()
+
+        if not message:
+            return
+
+        system_prompt = (
+            self.build_system_prompt(
+                memory_context=memory_context
+            )
+        )
+
+        # --------------------------------------------------------
+        # MANUAL MODE
+        # --------------------------------------------------------
+
+        if self.manual_mode:
+
+            provider = (
+                self.active_provider
+            )
+
+            print(
+                "[PROVIDER] Streaming -> "
+                f"{provider.get_name()} / "
+                f"{provider.get_model()}"
+            )
+
+            try:
+
+                for chunk in provider.stream(
+                    message,
+                    system_prompt=system_prompt,
+                ):
+
+                    yield chunk
+
+                return
+
+            except Exception as error:
+
+                print(
+                    "[PROVIDER] Manual streaming failed:"
+                    f" {error}"
+                )
+
+                raise
+
+        # --------------------------------------------------------
+        # AUTO MODE
+        # --------------------------------------------------------
+
+        self.switch_to_primary()
+
+        provider = (
+            self.active_provider
+        )
+
+        print(
+            "[PROVIDER] Streaming -> "
+            f"{provider.get_name()} / "
+            f"{provider.get_model()}"
+        )
+
+        try:
+
+            for chunk in provider.stream(
+                message,
+                system_prompt=system_prompt,
+            ):
+
+                yield chunk
+
+            return
+
+        except Exception as primary_error:
+
+            print(
+                "[PROVIDER] Primary streaming failed:"
+                f" {primary_error}"
+            )
+
+        # --------------------------------------------------------
+        # FALLBACK
+        # --------------------------------------------------------
+
+        if not self.auto_switch:
+
+            raise RuntimeError(
+                "Primary streaming failed and "
+                "automatic switching is disabled."
+            )
+
+        self.switch_to_fallback()
+
+        provider = (
+            self.active_provider
+        )
+
+        print(
+            "[PROVIDER] Fallback streaming -> "
+            f"{provider.get_name()} / "
+            f"{provider.get_model()}"
+        )
+
+        try:
+
+            for chunk in provider.stream(
+                message,
+                system_prompt=system_prompt,
+            ):
+
+                yield chunk
+
+            return
+
+        except Exception as fallback_error:
+
+            print(
+                "[PROVIDER] Fallback streaming failed:"
+                f" {fallback_error}"
+            )
+
+            raise RuntimeError(
+                "No AI providers are available."
+            ) from fallback_error
+
+    # ============================================================
+    # STATUS
+    # ============================================================
+
+    def get_status(self):
+
+        return {
+            "provider":
+                self.get_provider_name(),
+
+            "model":
+                self.get_model(),
+
+            "mode":
+                self.get_mode(),
+
+            "manual_mode":
+                self.manual_mode,
+
+            "auto_switch":
+                self.auto_switch,
+
+            "primary":
+                self.primary_name,
+
+            "fallback":
+                self.fallback_name,
+
+            "primary_model":
+                self.primary_provider.get_model(),
+
+            "fallback_model":
+                self.fallback_provider.get_model(),
+
+            "providers":
+                self.list_providers(),
+
+            "available_providers":
+                self.list_providers(),
+
+            "personality":
+                self.get_personality_name(),
+        }
+
+    # ============================================================
+    # MODEL MANAGEMENT
+    # ============================================================
+
+    def set_model(
+        self,
+        provider_name,
+        model_name,
+    ):
+
+        if not provider_name:
+
+            raise ValueError(
+                "Provider name cannot be empty."
+            )
+
+        if not model_name:
+
+            raise ValueError(
+                "Model name cannot be empty."
+            )
+
+        provider_name = str(
+            provider_name
+        ).strip().lower()
+
+        model_name = str(
+            model_name
+        ).strip()
+
+        provider = self.get_provider_by_name(
+            provider_name
+        )
+
+        provider.set_model(
+            model_name
+        )
+
+        print(
+            "[PROVIDER] "
+            f"{provider_name} model -> "
+            f"{model_name}"
+        )
+
+        return provider
+
+    # ============================================================
+    # LIST MODELS
+    # ============================================================
+
+    def list_models(
+        self,
+        provider_name=None,
+    ):
+
+        if provider_name is not None:
+
+            provider = (
+                self.get_provider_by_name(
+                    provider_name
+                )
+            )
+
+            return provider.list_models()
+
+        result = {}
+
+        for name, provider in (
+            self.providers.items()
+        ):
+
+            try:
+
+                result[name] = (
+                    provider.list_models()
+                )
+
+            except Exception as error:
+
+                print(
+                    f"[PROVIDER] Failed to list "
+                    f"{name} models: {error}"
+                )
+
+                result[name] = []
+
+        return result
+
+    # ============================================================
+    # MODEL VALIDATION
+    # ============================================================
+
+    def model_exists(
+        self,
+        provider_name,
+        model_name,
+    ):
+
+        if not provider_name:
+            return False
+
+        if not model_name:
+            return False
+
+        provider_name = str(
+            provider_name
+        ).strip().lower()
+
+        if provider_name not in self.providers:
+            return False
+
+        return self.providers[
+            provider_name
+        ].model_exists(
+            model_name
+        )
+
+========== .\voice\wake_word.py ==========
+import re
+
+
+class WakeWordDetector:
+    """
+    Natural JARVIS wake-intent detector.
+
+    The detector does NOT require one exact wake phrase.
+
+    It recognizes natural ways of directly addressing JARVIS,
+    while avoiding waking from ordinary conversations that merely
+    mention the name "Jarvis".
+
+    Examples that can wake JARVIS:
+
+        "Jarvis wake up"
+        "Hey Jarvis"
+        "Hey Jarvis, listen"
+        "Jarvis, are you there?"
+        "Wake up Jarvis"
+        "Jarvis I need you"
+        "Okay Jarvis"
+        "Jarvis, start listening"
+
+    Examples that should NOT wake JARVIS:
+
+        "What is the weather?"
+        "I was talking to Jarvis yesterday"
+        "My friend Jarvis said..."
+        "Hey computer"
+    """
+
+    # ========================================================
+    # INITIALIZATION
+    # ========================================================
+
+    def __init__(self, wake_phrase: str = "jarvis wake up"):
+
+        self._wake_phrase = ""
+
+        self.set_wake_phrase(wake_phrase)
+
+    # ========================================================
+    # WAKE PHRASE PROPERTY
+    # ========================================================
+
+    @property
+    def wake_phrase(self):
+        return self._wake_phrase
+
+    # ========================================================
+    # SET WAKE PHRASE
+    # ========================================================
+
+    def set_wake_phrase(self, wake_phrase: str):
+
+        if wake_phrase is None:
+            raise ValueError(
+                "Wake phrase cannot be None."
+            )
+
+        wake_phrase = str(wake_phrase).strip()
+
+        if not wake_phrase:
+            raise ValueError(
+                "Wake phrase cannot be empty."
+            )
+
+        self._wake_phrase = wake_phrase
+
+        print(
+            f"[WAKE] Wake configuration: "
+            f"'{self._wake_phrase}'"
+        )
+
+        return self._wake_phrase
+
+    # ========================================================
+    # NORMALIZE TEXT
+    # ========================================================
+
+    @staticmethod
+    def _normalize(text: str) -> str:
+        """
+        Normalize recognized speech.
+
+        Example:
+
+            "Jarvis, Wake Up!"
+                ->
+            "jarvis wake up"
+        """
+
+        if text is None:
+            return ""
+
+        text = str(text).lower().strip()
+
+        # Replace punctuation with spaces.
+        text = re.sub(
+            r"[^\w\s]",
+            " ",
+            text,
+        )
+
+        # Collapse repeated whitespace.
+        text = re.sub(
+            r"\s+",
+            " ",
+            text,
+        )
+
+        return text.strip()
+
+    # ========================================================
+    # WORDS
+    # ========================================================
+
+    @staticmethod
+    def _words(text: str):
+
+        normalized = WakeWordDetector._normalize(
+            text
+        )
+
+        if not normalized:
+            return []
+
+        return normalized.split()
+
+    # ========================================================
+    # GET JARVIS NAME
+    # ========================================================
+
+    def _get_assistant_name(self):
+        """
+        Extract the assistant's name from the configured
+        wake phrase.
+
+        Normally:
+
+            "jarvis wake up"
+
+        becomes:
+
+            "jarvis"
+
+        The first word is treated as the assistant name.
+        """
+
+        words = self._words(
+            self._wake_phrase
+        )
+
+        if not words:
+            return "jarvis"
+
+        return words[0]
+
+    # ========================================================
+    # DETECT EXPLICIT WAKE PHRASE
+    # ========================================================
+
+    def _detect_configured_phrase(
+        self,
+        normalized_text: str,
+    ) -> bool:
+
+        normalized_phrase = self._normalize(
+            self._wake_phrase
+        )
+
+        if not normalized_text:
+            return False
+
+        if not normalized_phrase:
+            return False
+
+        return normalized_phrase in normalized_text
+
+    # ========================================================
+    # DETECT NATURAL WAKE INTENT
+    # ========================================================
+
+    def _detect_natural_wake(
+        self,
+        normalized_text: str,
+    ) -> bool:
+        """
+        Detect natural ways of directly addressing JARVIS.
+
+        The assistant name must be present.
+
+        We then look for a direct-address or activation
+        pattern around the name.
+
+        This prevents ordinary sentences such as:
+
+            "I talked to Jarvis yesterday"
+
+        from automatically waking JARVIS.
+        """
+
+        words = self._words(
+            normalized_text
+        )
+
+        if not words:
+            return False
+
+        assistant_name = self._get_assistant_name()
+
+        if not assistant_name:
+            return False
+
+        # ----------------------------------------------------
+        # Find assistant name
+        # ----------------------------------------------------
+
+        try:
+
+            name_index = words.index(
+                assistant_name
+            )
+
+        except ValueError:
+
+            return False
+
+        # ----------------------------------------------------
+        # Activation words
+        # ----------------------------------------------------
+
+        activation_words = {
+            "wake",
+            "up",
+            "listen",
+            "listening",
+            "start",
+            "activate",
+            "attention",
+            "ready",
+            "respond",
+            "answer",
+            "help",
+        }
+
+        # ----------------------------------------------------
+        # Direct-address words
+        # ----------------------------------------------------
+
+        direct_address_words = {
+            "hey",
+            "hi",
+            "hello",
+            "okay",
+            "ok",
+            "yo",
+        }
+
+        # ----------------------------------------------------
+        # Question / presence words
+        # ----------------------------------------------------
+
+        presence_words = {
+            "there",
+            "around",
+            "available",
+            "awake",
+        }
+
+        # ----------------------------------------------------
+        # Words immediately around JARVIS
+        # ----------------------------------------------------
+
+        before = []
+
+        if name_index > 0:
+
+            before = words[
+                max(0, name_index - 2):
+                name_index
+            ]
+
+        after = words[
+            name_index + 1:
+            name_index + 4
+        ]
+
+        # ----------------------------------------------------
+        # Pattern 1
+        #
+        # "Hey Jarvis"
+        # "Hello Jarvis"
+        # "Okay Jarvis"
+        # ----------------------------------------------------
+
+        if any(
+            word in direct_address_words
+            for word in before
+        ):
+
+            return True
+
+        # ----------------------------------------------------
+        # Pattern 2
+        #
+        # "Jarvis wake"
+        # "Jarvis wake up"
+        # "Jarvis listen"
+        # "Jarvis start listening"
+        # ----------------------------------------------------
+
+        if any(
+            word in activation_words
+            for word in after
+        ):
+
+            return True
+
+        # ----------------------------------------------------
+        # Pattern 3
+        #
+        # "Wake up Jarvis"
+        # "Listen Jarvis"
+        # "Activate Jarvis"
+        # ----------------------------------------------------
+
+        if any(
+            word in activation_words
+            for word in before
+        ):
+
+            return True
+
+        # ----------------------------------------------------
+        # Pattern 4
+        #
+        # "Jarvis are you there?"
+        # "Jarvis are you awake?"
+        # "Jarvis are you available?"
+        # ----------------------------------------------------
+
+        if any(
+            word in presence_words
+            for word in after
+        ):
+
+            return True
+
+        # ----------------------------------------------------
+        # Pattern 5
+        #
+        # Very short direct address:
+        #
+        # "Jarvis"
+        #
+        # This is intentionally allowed because if the user
+        # directly says only the assistant's name, that can
+        # reasonably mean they want its attention.
+        #
+        # We only allow this when JARVIS is the entire
+        # recognized utterance.
+        # ----------------------------------------------------
+
+        if len(words) == 1:
+
+            return words[0] == assistant_name
+
+        return False
+
+    # ========================================================
+    # DETECT
+    # ========================================================
+
+    def detect(self, text: str) -> bool:
+        """
+        Determine whether the recognized speech contains a
+        valid request to wake JARVIS.
+
+        First checks the configured phrase.
+
+        Then checks natural wake-intent patterns.
+        """
+
+        normalized_text = self._normalize(
+            text
+        )
+
+        if not normalized_text:
+            return False
+
+        # ----------------------------------------------------
+        # Exact configured phrase
+        # ----------------------------------------------------
+
+        if self._detect_configured_phrase(
+            normalized_text
+        ):
+
+            print(
+                "[WAKE] Configured wake phrase detected."
+            )
+
+            return True
+
+        # ----------------------------------------------------
+        # Natural wake intent
+        # ----------------------------------------------------
+
+        if self._detect_natural_wake(
+            normalized_text
+        ):
+
+            print(
+                "[WAKE] Natural wake intent detected."
+            )
+
+            return True
+
+        return False
+
+    # ========================================================
+    # REMOVE WAKE INTENT
+    # ========================================================
+
+    def remove_wake_phrase(
+        self,
+        text: str,
+    ) -> str:
+        """
+        Remove the wake portion from recognized speech.
+
+        This supports both the configured phrase and natural
+        wake expressions.
+
+        Examples:
+
+            "Jarvis wake up"
+                ->
+            ""
+
+            "Hey Jarvis"
+                ->
+            ""
+
+            "Hey Jarvis what's the weather"
+                ->
+            "what's the weather"
+
+            "Jarvis wake up what time is it"
+                ->
+            "what time is it"
+
+            "Wake up Jarvis tell me the time"
+                ->
+            "tell me the time"
+        """
+
+        if text is None:
+            return ""
+
+        original_text = str(text).strip()
+
+        if not original_text:
+            return ""
+
+        normalized_text = self._normalize(
+            original_text
+        )
+
+        if not normalized_text:
+            return ""
+
+        assistant_name = self._get_assistant_name()
+
+        # ----------------------------------------------------
+        # First try the configured wake phrase.
+        # ----------------------------------------------------
+
+        normalized_phrase = self._normalize(
+            self._wake_phrase
+        )
+
+        if normalized_phrase:
+
+            phrase_words = normalized_phrase.split()
+
+            if phrase_words:
+
+                phrase_pattern = (
+                    r"[\W_]+".join(
+                        re.escape(word)
+                        for word in phrase_words
+                    )
+                )
+
+                pattern = re.compile(
+                    phrase_pattern,
+                    re.IGNORECASE,
+                )
+
+                result = pattern.sub(
+                    " ",
+                    original_text,
+                    count=1,
+                )
+
+                result = self._clean_result(
+                    result
+                )
+
+                # If the configured phrase was actually
+                # removed, return the remaining command.
+                if self._normalize(result) != normalized_text:
+
+                    return result
+
+        # ----------------------------------------------------
+        # Natural patterns
+        # ----------------------------------------------------
+
+        words = self._words(
+            original_text
+        )
+
+        if not words:
+            return ""
+
+        try:
+
+            name_index = words.index(
+                assistant_name
+            )
+
+        except ValueError:
+
+            return original_text
+
+        # ----------------------------------------------------
+        # Pattern:
+        #
+        # "Hey Jarvis ..."
+        # "Hello Jarvis ..."
+        # "Okay Jarvis ..."
+        # ----------------------------------------------------
+
+        direct_words = {
+            "hey",
+            "hi",
+            "hello",
+            "okay",
+            "ok",
+            "yo",
+        }
+
+        if (
+            name_index > 0
+            and words[name_index - 1]
+            in direct_words
+        ):
+
+            remove_start = name_index - 1
+
+            return self._remove_word_range(
+                original_text,
+                words,
+                remove_start,
+                name_index,
+            )
+
+        # ----------------------------------------------------
+        # Pattern:
+        #
+        # "Jarvis wake up ..."
+        # "Jarvis listen ..."
+        # "Jarvis start listening ..."
+        # ----------------------------------------------------
+
+        activation_words = {
+            "wake",
+            "up",
+            "listen",
+            "listening",
+            "start",
+            "activate",
+            "attention",
+            "ready",
+            "respond",
+            "answer",
+            "help",
+        }
+
+        end_index = name_index + 1
+
+        while (
+            end_index < len(words)
+            and end_index
+            <= name_index + 3
+        ):
+
+            if words[end_index] in activation_words:
+
+                end_index += 1
+
+            else:
+
+                break
+
+        if end_index > name_index + 1:
+
+            return self._remove_word_range(
+                original_text,
+                words,
+                name_index,
+                end_index - 1,
+            )
+
+        # ----------------------------------------------------
+        # Pattern:
+        #
+        # "Wake up Jarvis ..."
+        # "Listen Jarvis ..."
+        # ----------------------------------------------------
+
+        if (
+            name_index > 0
+            and words[name_index - 1]
+            in activation_words
+        ):
+
+            remove_start = name_index - 1
+
+            return self._remove_word_range(
+                original_text,
+                words,
+                remove_start,
+                name_index,
+            )
+
+        # ----------------------------------------------------
+        # Pattern:
+        #
+        # "Jarvis are you there"
+        # "Jarvis are you awake"
+        # ----------------------------------------------------
+
+        presence_words = {
+            "there",
+            "around",
+            "available",
+            "awake",
+        }
+
+        if (
+            name_index + 1 < len(words)
+            and words[name_index + 1] in {
+                "are",
+                "you",
+            }
+        ):
+
+            end_index = name_index + 1
+
+            while (
+                end_index < len(words)
+                and end_index
+                <= name_index + 4
+            ):
+
+                if words[end_index] in (
+                    "are",
+                    "you",
+                    "there",
+                    "around",
+                    "available",
+                    "awake",
+                ):
+
+                    end_index += 1
+
+                else:
+
+                    break
+
+            return self._remove_word_range(
+                original_text,
+                words,
+                name_index,
+                end_index - 1,
+            )
+
+        # ----------------------------------------------------
+        # If the utterance is only "Jarvis", there is no
+        # remaining command.
+        # ----------------------------------------------------
+
+        if (
+            len(words) == 1
+            and words[0] == assistant_name
+        ):
+
+            return ""
+
+        return original_text
+
+    # ========================================================
+    # REMOVE WORD RANGE
+    # ========================================================
+
+    @staticmethod
+    def _remove_word_range(
+        original_text,
+        normalized_words,
+        start_index,
+        end_index,
+    ):
+        """
+        Remove a range of words from the original speech.
+
+        This is intentionally implemented using normalized
+        word matching so punctuation does not matter.
+        """
+
+        if start_index < 0:
+            start_index = 0
+
+        if end_index >= len(normalized_words):
+            end_index = len(normalized_words) - 1
+
+        if start_index > end_index:
+            return original_text.strip()
+
+        words_to_remove = normalized_words[
+            start_index:
+            end_index + 1
+        ]
+
+        if not words_to_remove:
+            return original_text.strip()
+
+        pattern = r"[\W_]+".join(
+            re.escape(word)
+            for word in words_to_remove
+        )
+
+        regex = re.compile(
+            pattern,
+            re.IGNORECASE,
+        )
+
+        result = regex.sub(
+            " ",
+            original_text,
+            count=1,
+        )
+
+        return WakeWordDetector._clean_result(
+            result
+        )
+
+    # ========================================================
+    # CLEAN RESULT
+    # ========================================================
+
+    @staticmethod
+    def _clean_result(text):
+
+        if not text:
+            return ""
+
+        text = re.sub(
+            r"^[\s,;:!?._-]+",
+            "",
+            text,
+        )
+
+        text = re.sub(
+            r"[\s,;:!?._-]+$",
+            "",
+            text,
+        )
+
+        text = re.sub(
+            r"\s+",
+            " ",
+            text,
+        )
+
+        return text.strip()

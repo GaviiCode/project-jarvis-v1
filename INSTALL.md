@@ -29,7 +29,7 @@ Open PowerShell in project-jarvis-main:
 Set-ExecutionPolicy -Scope Process Bypass
 .\setup.ps1
 
-The setup script creates .venv, installs requirements.txt, validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
+The setup script creates .venv, installs requirements.txt, installs the official Hermes Agent and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes`, validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
 
 API keys
 
@@ -46,6 +46,16 @@ GEMINI_API_KEY
 TAVILY_API_KEY
 
 Spotify credentials
+
+Hermes connections
+
+Address a request to Hermes from JARVIS, for example:
+
+`Hermes, play my Discover Weekly on Spotify`
+
+`Hermes, show my calendar for tomorrow and summarize unread Gmail`
+
+The first use may open Hermes setup/OAuth flows. Spotify requires your own Spotify developer app and login; Google Workspace requires Google OAuth approval.
 
 Never distribute the populated .env.
 

@@ -21,6 +21,7 @@ from voice.speech_capture import SpeechCapture
 from voice.stt import SpeechToText
 from voice.tts_engine import TextToSpeech
 from voice.speech_formatter import SpeechFormatter
+from voice.interruption_parser import InterruptionParser
 
 from providers.provider_manager import ProviderManager
 from brain.intent_parser import IntentParser
@@ -128,13 +129,6 @@ class VoiceAssistant:
     # ======================================================
     # INTERRUPTION
     # ======================================================
-
-    INTERRUPT_WORDS = {
-        "jarvis",
-        "stop",
-    }
-
-    MAX_INTERRUPT_WORDS = 5
 
     INTERRUPT_SAMPLE_RATE = 16000
     INTERRUPT_CHANNELS = 1
@@ -2594,6 +2588,10 @@ class VoiceAssistant:
         normal command responses are handled.
         """
 
+        if self.interrupt_event.is_set():
+            self._handle_interruption()
+            return
+
         if not response:
 
             return
@@ -2775,35 +2773,7 @@ class VoiceAssistant:
             long/random conversations
         """
 
-        if not text:
-            return False
-
-        text = str(text).lower().strip()
-
-        text = re.sub(
-            r"[^a-zA-Z0-9\s]",
-            " ",
-            text,
-        )
-
-        text = re.sub(
-            r"\s+",
-            " ",
-            text,
-        ).strip()
-
-        if not text:
-            return False
-
-        words = text.split()
-
-        if len(words) > cls.MAX_INTERRUPT_WORDS:
-            return False
-
-        return any(
-            word in cls.INTERRUPT_WORDS
-            for word in words
-        )
+        return InterruptionParser.is_interruption(text)
 
     # ======================================================
     # MICROPHONE DEVICE
@@ -3211,6 +3181,11 @@ class VoiceAssistant:
         self._clear_tts_queues()
 
         self.speaking.clear()
+
+        try:
+            self.capture.reset()
+        except Exception:
+            pass
 
         with self.playback_condition:
 
@@ -4077,11 +4052,20 @@ class VoiceAssistant:
 
             return None
 
+        if InterruptionParser.is_interruption(message):
+            self.interrupt_event.set()
+            self.response_cancelled.set()
+            self._handle_interruption()
+            return None
+
         self.processing = True
 
         self.interrupt_event.clear()
 
         self.response_cancelled.clear()
+
+        # Listen during model/tool work too, not only after playback starts.
+        self._start_interrupt_listener()
 
         try:
 
@@ -4092,6 +4076,7 @@ class VoiceAssistant:
         finally:
 
             self.processing = False
+            self._stop_interrupt_listener()
 
     # ======================================================
     # INTERNAL PROCESS
@@ -4200,6 +4185,10 @@ class VoiceAssistant:
         if handled:
 
             if command_response:
+
+                if self.interrupt_event.is_set():
+                    self._handle_interruption()
+                    return None
 
                 response = (
                     str(

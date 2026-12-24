@@ -714,6 +714,53 @@ Write-Host "[NODE] $nodeVersion"
 Write-Host "[NPM]  $npmVersion"
 
 OK "Node.js and npm verified"
+
+Step "INSTALLING HERMES AGENT"
+
+$HermesHome = Join-Path $AprilRoot ".hermes"
+$HermesInstallDir = Join-Path $AprilRoot ".hermes-agent"
+$HermesInstaller = Join-Path $DownloadRoot "hermes-install.ps1"
+
+Download-VerifiedFile `
+    -Url "https://hermesagent.com/install.ps1" `
+    -Destination $HermesInstaller `
+    -MinimumBytes 1000
+
+$hermesInstallerText = Get-Content -LiteralPath $HermesInstaller -Raw
+$hermesInstallerCommand = [scriptblock]::Create($hermesInstallerText)
+& $hermesInstallerCommand `
+    -NonInteractive `
+    -Channel stable `
+    -HermesHome $HermesHome `
+    -InstallDir $HermesInstallDir
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Hermes Agent installation failed."
+}
+
+$hermesCandidates = @(
+    (Join-Path $HermesHome "bin\hermes.exe"),
+    (Join-Path $HermesHome "bin\hermes.cmd"),
+    (Join-Path $HermesHome "bin\hermes")
+)
+$hermesExecutable = $hermesCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+
+if (-not $hermesExecutable) {
+    $hermesCommand = Get-Command hermes -ErrorAction SilentlyContinue
+    if ($hermesCommand) { $hermesExecutable = $hermesCommand.Source }
+}
+
+if (-not $hermesExecutable) {
+    throw "Hermes Agent installed but its executable could not be located."
+}
+
+& $hermesExecutable plugins install spotify
+if ($LASTEXITCODE -ne 0) {
+    throw "Hermes Agent was installed, but its official Spotify plugin could not be installed."
+}
+
+Write-Host "HERMES_EXECUTABLE=$hermesExecutable"
+OK "Hermes Agent and official Spotify plugin installed and verified"
 function Test-AprilGuiDependencies {
     param(
         [string]$ProjectRoot,
