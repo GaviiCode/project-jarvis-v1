@@ -57,10 +57,15 @@ class GmailAuthProcess:
                     "scope": SCOPES,
                     "access_type": "offline",
                     "prompt": "consent",
+                    "include_granted_scopes": "true",
                     "state": state,
                 }
             )
-            auth_url = f"{credentials.get('auth_uri', AUTH_URI)}?{query}"
+            # Google accepts the v2 authorization endpoint consistently for
+            # both installed and web OAuth clients. Some downloaded client
+            # JSON files contain the legacy endpoint, which can return a
+            # generic 400 page for this local-code flow.
+            auth_url = f"{AUTH_URI}?{query}"
 
             class CallbackHandler(BaseHTTPRequestHandler):
                 code: str | None = None
