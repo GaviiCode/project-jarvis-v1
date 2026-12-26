@@ -7,6 +7,7 @@ import time
 from voice.microphone import MicrophoneManager
 from voice.audio import AudioNormalizer
 from voice.vad import VoiceActivityDetector
+from voice.clap_detector import ClapWatcher
 from voice.speech_capture import SpeechCapture
 from voice.stt import SpeechToText
 
@@ -137,6 +138,14 @@ class WakeLauncher:
         print("[WAKE] Initializing wake detector...")
 
         self.wake_detector = WakeWordDetector()
+
+        # Only a double clap may start the whole app; this listener runs all
+        # day, and one bang must not open it.
+        self.claps = ClapWatcher(
+            lambda: AudioNormalizer(self.microphone),
+            lambda kind: self.launch_jarvis(),
+            allow_single=False,
+        )
 
         print()
 
@@ -480,6 +489,8 @@ class WakeLauncher:
         )
 
         print()
+
+        self.claps.start()
 
         while self.running:
 

@@ -39,9 +39,14 @@ class SpeechCapture:
             / self.chunk_size
         )
 
-    def listen(self):
+    def listen(self, should_abort=None, must_abort=None):
         """
         Wait for speech and capture one complete utterance.
+
+        should_abort is checked while nobody is speaking. When it returns
+        True the wait ends early and an empty array is returned.
+
+        must_abort does the same, even while a sound is being captured.
 
         Returns:
             numpy.ndarray containing 16 kHz mono audio.
@@ -61,6 +66,15 @@ class SpeechCapture:
             if len(chunk) != self.chunk_size:
                 continue
 
+            if must_abort is not None and must_abort():
+
+                self.detector.reset()
+
+                return np.empty(
+                    0,
+                    dtype=np.float32,
+                )
+
             result = self.detector.process(chunk)
 
             probability = result["probability"]
@@ -70,6 +84,13 @@ class SpeechCapture:
             # -----------------------------------------
 
             if not capturing:
+
+                if (
+                    should_abort is not None
+                    and not result["speech_started"]
+                    and should_abort()
+                ):
+                    break
 
                 pre_buffer.append(chunk.copy())
 

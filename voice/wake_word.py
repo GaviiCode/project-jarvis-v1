@@ -1,6 +1,29 @@
 import re
 
 
+# Calls that wake April without her name. The whole sentence must be a call,
+# so "I have to wake up early" does not count.
+_WAKE_CALL = r"(?:(?:time to )?wake up|wakey wakey|rise and shine)"
+_WAKE_EXTRA = r"(?:hey|hi|hello|ok|okay|please|now|april|jarvis)"
+
+_WAKE_CALL_ONLY = re.compile(
+    rf"(?:{_WAKE_EXTRA} )*{_WAKE_CALL}(?: (?:{_WAKE_CALL}|{_WAKE_EXTRA}))*"
+)
+
+_LEADING_WAKE_CALL = re.compile(
+    rf"^\W*(?:(?:wake\W+up|wakey\W+wakey|rise\W+and\W+shine)\b\W*)+",
+    re.IGNORECASE,
+)
+
+
+def is_wake_call(text):
+    """True for "wake up", "wake up, wake up", "hey, wake up please"..."""
+
+    normalized = " ".join(re.sub(r"[^\w\s]", " ", str(text or "").lower()).split())
+
+    return bool(_WAKE_CALL_ONLY.fullmatch(normalized))
+
+
 class WakeWordDetector:
     """
     Natural JARVIS wake-intent detector.
@@ -404,6 +427,14 @@ class WakeWordDetector:
 
             return True
 
+        if is_wake_call(normalized_text):
+
+            print(
+                "[WAKE] Wake call detected."
+            )
+
+            return True
+
         # ----------------------------------------------------
         # Natural wake intent
         # ----------------------------------------------------
@@ -472,6 +503,9 @@ class WakeWordDetector:
         if not normalized_text:
             return ""
 
+        if is_wake_call(normalized_text):
+            return ""
+
         assistant_name = self._get_assistant_name()
 
         # ----------------------------------------------------
@@ -514,7 +548,12 @@ class WakeWordDetector:
                 # removed, return the remaining command.
                 if self._normalize(result) != normalized_text:
 
-                    return result
+                    # "April, wake up. What's the time?" with the phrase
+                    # "april" must not leave "wake up" as a command.
+                    if is_wake_call(result):
+                        return ""
+
+                    return _LEADING_WAKE_CALL.sub("", result)
 
         # ----------------------------------------------------
         # Natural patterns

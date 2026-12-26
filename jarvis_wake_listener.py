@@ -1,6 +1,7 @@
 import re
 
 from config.settings import get_wake_phrase
+from voice.wake_word import is_wake_call
 
 
 class WakeWordDetector:
@@ -142,7 +143,8 @@ class WakeWordDetector:
         ):
             return True
 
-        return False
+        # "Wake up", "wake up, wake up"... without the name.
+        return is_wake_call(normalized_text)
 
     # ========================================================
     # INFO

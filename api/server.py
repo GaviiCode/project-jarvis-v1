@@ -11,6 +11,8 @@ from providers.provider_manager import ProviderManager
 from brain.intent_parser import IntentParser
 
 from voice.voice_assistant import VoiceAssistant
+from voice.audio import AudioNormalizer
+from voice.clap_detector import ClapWatcher
 from voice.wake_word import WakeWordDetector
 from automation.browser import open_default_browser
 from automation.app_launcher import launch_application
@@ -158,6 +160,38 @@ voice_stop_event = threading.Event()
 # ============================================================
 
 pending_wake_event = threading.Event()
+
+# Set by the API when the GUI or chat asks for sleep. As with waking, only
+# voice_worker() acts on it, so two threads never share the microphone.
+pending_sleep_event = threading.Event()
+
+
+# Set together with pending_wake_event when a clap asked for the wake.
+clap_wake_event = threading.Event()
+
+
+def wake_by_clap(kind):
+    clap_wake_event.set()
+    pending_wake_event.set()
+
+    # A clap over the goodbye also ends the goodbye.
+    if voice_assistant.speaking.is_set():
+        voice_assistant.interrupt_event.set()
+
+
+# Runs for as long as April is asleep, including while she says goodbye.
+clap_watcher = ClapWatcher(
+    lambda: AudioNormalizer(voice_assistant.microphone),
+    wake_by_clap,
+)
+
+
+def voice_request_pending():
+    return (
+        voice_stop_event.is_set()
+        or pending_wake_event.is_set()
+        or pending_sleep_event.is_set()
+    )
 
 
 # ============================================================
@@ -1108,6 +1142,13 @@ def is_sleep_command(message):
 # ENTER SLEEP / WAKE STANDBY MODE
 # ============================================================
 
+SLEEP_RESPONSE = "Going to sleep, Sir. Say April whenever you need me."
+
+# Spoken version. It must not contain the wake phrase: April hears her own
+# speakers and would wake herself.
+SLEEP_SPEECH = "Going to sleep, Sir. Call me whenever you need me."
+
+
 def put_jarvis_to_sleep():
     """
     Puts JARVIS into sleep/standby.
@@ -1119,21 +1160,36 @@ def put_jarvis_to_sleep():
     listening for the configured wake phrase.
     """
 
-    sleep_response = (
-        "Going to sleep, Sir. Say April whenever you need me."
-    )
+    sleep_response = SLEEP_RESPONSE
+
+    # Requests made before now are out of date.
+    pending_sleep_event.clear()
+    pending_wake_event.clear()
+    clap_wake_event.clear()
+
+    if voice_available and voice_assistant is not None:
+        clap_watcher.start()
+
+    def wake_if_called(text):
+        """Saying the wake phrase over the goodbye still wakes April."""
+
+        if not wake_detector.detect(text):
+            return False
+
+        print(f"[WAKE] Called while going to sleep: {text}")
+        pending_wake_event.set()
+        return True
 
     # Speak the confirmation before changing the state to sleeping. The
     # previous implementation only updated voice_state, so the GUI showed a
     # message but April stayed silent.
     if voice_available and voice_assistant is not None:
         try:
-            # Sleep can be detected immediately after an interruption, so
-            # clear that stale cancellation flag before the final response.
-            voice_assistant.interrupt_event.clear()
-            voice_assistant.response_cancelled.clear()
             voice_assistant._emit_response_chunk(sleep_response)
-            voice_assistant.speak_and_wait(sleep_response)
+            voice_assistant.speak_and_wait(
+                SLEEP_SPEECH,
+                overheard=wake_if_called,
+            )
         except Exception as error:
             print(f"[SLEEP] Could not speak confirmation: {error}")
 
@@ -1166,6 +1222,34 @@ def put_jarvis_to_sleep():
         "[WAKE] Wake-word monitoring remains active."
     )
     print("=" * 60)
+
+
+def request_sleep():
+    """Ask the voice worker to sleep, and wait briefly until it has."""
+
+    worker = voice_thread
+
+    if worker is None or not worker.is_alive():
+
+        put_jarvis_to_sleep()
+
+        return
+
+    with voice_lock:
+
+        if voice_state["sleeping"]:
+
+            return
+
+    pending_sleep_event.set()
+
+    for _ in range(100):
+
+        if not pending_sleep_event.is_set() and voice_state["sleeping"]:
+
+            break
+
+        time.sleep(0.1)
 
 
 # ============================================================
@@ -1327,6 +1411,9 @@ def speak_wake_greeting(greeting):
 
 def wake_jarvis(message):
 
+    clap_watcher.stop()
+    clap_wake_event.clear()
+
     # --------------------------------------------------------
     # Immediately mark JARVIS as awake.
     # --------------------------------------------------------
@@ -1442,7 +1529,7 @@ def voice_process(
 
         if is_sleep_command(message):
 
-            put_jarvis_to_sleep()
+            request_sleep()
 
             with voice_lock:
 
@@ -1456,7 +1543,7 @@ def voice_process(
                 "message": message,
 
                 "response":
-                    "Going to sleep, Sir. Say April whenever you need me.",
+                    SLEEP_RESPONSE,
 
                 "sleeping": True,
 
@@ -1650,6 +1737,25 @@ def voice_worker():
                 sleeping = voice_state["sleeping"]
 
             # =================================================
+            # SLEEP REQUESTED BY THE GUI OR CHAT
+            # =================================================
+
+            if pending_sleep_event.is_set():
+
+                pending_sleep_event.clear()
+
+                if not sleeping:
+
+                    put_jarvis_to_sleep()
+
+                continue
+
+            if not sleeping:
+
+                # Already awake, so there is nothing left to wake.
+                pending_wake_event.clear()
+
+            # =================================================
             # SLEEPING / WAKE STANDBY
             # =================================================
 
@@ -1691,6 +1797,8 @@ def voice_worker():
 
                     voice_state["wake_listening"] = True
 
+                clap_watcher.start()
+
                 print()
                 print(
                     "[WAKE] Listening for:"
@@ -1706,7 +1814,10 @@ def voice_worker():
                 try:
 
                     heard = (
-                        voice_assistant.listen()
+                        voice_assistant.listen(
+                            should_abort=voice_request_pending,
+                            must_abort=clap_wake_event.is_set,
+                        )
                     )
 
                 except Exception as error:
@@ -1754,6 +1865,11 @@ def voice_worker():
                 # than a spoken wake phrase. Treat it as the
                 # command instead of discarding it.
                 # ------------------------------------------------
+
+                if clap_wake_event.is_set():
+
+                    # The "speech" was the clap itself, not a command.
+                    continue
 
                 if pending_wake_event.is_set():
 
@@ -1891,7 +2007,9 @@ def voice_worker():
                 try:
 
                     message = (
-                        voice_assistant.listen()
+                        voice_assistant.listen(
+                            should_abort=voice_request_pending
+                        )
                     )
 
                 except Exception as error:
@@ -2109,6 +2227,8 @@ def voice_worker():
 
     finally:
 
+        clap_watcher.stop()
+
         # ----------------------------------------------------
         # Only actually stop VoiceAssistant when the entire
         # worker is being terminated.
@@ -2259,6 +2379,8 @@ def start_voice():
 @app.post("/voice/stop")
 def stop_voice():
 
+    global voice_thread
+
     if not voice_available:
 
         raise HTTPException(
@@ -2308,17 +2430,11 @@ def stop_voice():
 
         voice_thread.start()
 
-    put_jarvis_to_sleep()
+        # A new worker starts out asleep.
 
-    with voice_lock:
+    else:
 
-        voice_state["state"] = "sleeping"
-
-        voice_state["sleeping"] = True
-
-        voice_state["awake"] = False
-
-        voice_state["wake_listening"] = True
+        request_sleep()
 
     return {
 

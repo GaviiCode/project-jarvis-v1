@@ -153,6 +153,11 @@ class VoiceAssistant:
     # Give the speaker/microphone a tiny settling period.
     INTERRUPT_START_DELAY = 0.35
 
+    # With an overheard callback: how much audio to keep, and how long to
+    # go on listening after playback, so no word is cut in half.
+    OVERHEARD_WINDOW_SECONDS = 5
+    OVERHEARD_TAIL_SECONDS = 0.8
+
     # ======================================================
     # SPOTIFY DEVICE / LAUNCH
     # ======================================================
@@ -438,6 +443,11 @@ class VoiceAssistant:
         )
 
         self.interrupt_thread = None
+
+        # Optional callback(text) -> bool. While set, it is offered
+        # everything overheard during playback; True means it was handled
+        # and April should stop talking.
+        self.overheard_callback = None
 
         # ==================================================
         # STREAMING STATE
@@ -3001,6 +3011,10 @@ class VoiceAssistant:
             self._get_interrupt_device()
         )
 
+        # Fixed for this thread's lifetime, so it still applies to audio
+        # transcribed just after playback ends.
+        overheard = self.overheard_callback
+
         def callback(
             indata,
             frames,
@@ -3011,6 +3025,7 @@ class VoiceAssistant:
             if (
                 self.interrupt_listener_stop
                 .is_set()
+                and not overheard
             ):
 
                 raise sd.CallbackStop
@@ -3074,7 +3089,21 @@ class VoiceAssistant:
                         audio_buffer
                     )
 
-                    audio_buffer.clear()
+                    if overheard:
+
+                        # Keep recent audio, so a word that falls on a
+                        # boundary is heard whole the next time.
+                        del audio_buffer[
+                            :-(
+                                self.OVERHEARD_WINDOW_SECONDS
+                                * self.INTERRUPT_SAMPLE_RATE
+                                // self.INTERRUPT_BLOCK_SIZE
+                            )
+                        ]
+
+                    else:
+
+                        audio_buffer.clear()
 
                     last_transcription = (
                         time.monotonic()
@@ -3116,9 +3145,30 @@ class VoiceAssistant:
                         f"{text}"
                     )
 
-                    if self._is_interrupt_command(
+                    handled = bool(
+                        overheard
+                        and overheard(text)
+                    )
+
+                    # Transcription can finish after this playback ended.
+                    # A late result must not mute the next response.
+                    if (
+                        self.interrupt_listener_stop.is_set()
+                        or self.interrupt_thread
+                        is not threading.current_thread()
+                    ):
+
+                        if handled:
+
+                            overheard = None
+
+                        break
+
+                    if handled or self._is_interrupt_command(
                         text
                     ):
+
+                        overheard = None
 
                         print()
                         print(
@@ -3140,6 +3190,28 @@ class VoiceAssistant:
                         self._stop_audio_now()
 
                         break
+
+                if overheard and not self.tts_shutdown.is_set():
+
+                    time.sleep(self.OVERHEARD_TAIL_SECONDS)
+
+            # Words spoken over the very end are still in the buffer.
+            if overheard and audio_buffer:
+
+                samples = np.concatenate(
+                    audio_buffer
+                )
+
+                if len(samples) >= 2400:
+
+                    text = str(
+                        self.stt.transcribe(samples)
+                        or ""
+                    ).strip()
+
+                    if text:
+
+                        overheard(text)
 
         except Exception as error:
 
@@ -4139,6 +4211,8 @@ class VoiceAssistant:
 
     def listen(
         self,
+        should_abort=None,
+        must_abort=None,
     ):
 
         print()
@@ -4149,7 +4223,10 @@ class VoiceAssistant:
         try:
 
             speech = (
-                self.capture.listen()
+                self.capture.listen(
+                    should_abort,
+                    must_abort,
+                )
             )
 
         except Exception as error:
@@ -4767,13 +4844,27 @@ class VoiceAssistant:
     def speak_and_wait(
         self,
         text,
+        overheard=None,
     ):
 
-        self._queue_speech(
-            text
-        )
+        # An earlier interruption must not mute this message.
+        self.interrupt_event.clear()
 
-        self._finish_tts_session()
+        self.response_cancelled.clear()
+
+        self.overheard_callback = overheard
+
+        try:
+
+            self._queue_speech(
+                text
+            )
+
+            self._finish_tts_session()
+
+        finally:
+
+            self.overheard_callback = None
 
     # ======================================================
     # RUN
