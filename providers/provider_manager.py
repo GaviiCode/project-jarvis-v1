@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from core.config import Config
 from core.personality import JarvisPersonality
+from config.settings import get_humor_level
 
 from providers.gemini_provider import GeminiProvider
 from providers.groq_provider import GroqProvider
@@ -115,7 +116,17 @@ class ProviderManager:
                     "groq",
                     "model",
                     "openai/gpt-oss-20b",
-                )
+                ),
+                power_model=self._get_config(
+                    "groq",
+                    "power_model",
+                    "openai/gpt-oss-120b",
+                ),
+                power_key_index=self._get_config(
+                    "groq",
+                    "power_key_index",
+                    2,
+                ),
             ),
 
             "ollama": OllamaProvider(
@@ -316,6 +327,30 @@ class ProviderManager:
         system_prompt = (
             self.personality.get_system_prompt()
         )
+
+        humor = get_humor_level()
+        if humor <= 20:
+            humor_instruction = (
+                "Humor setting: deadpan. Stay direct and professional; "
+                "do not add jokes unless the user asks for humor."
+            )
+        elif humor <= 50:
+            humor_instruction = (
+                "Humor setting: light. Add occasional subtle wit when it "
+                "fits naturally, but prioritize clarity."
+            )
+        elif humor <= 80:
+            humor_instruction = (
+                "Humor setting: playful. Be noticeably witty and warm in "
+                "casual conversation, while staying useful and concise."
+            )
+        else:
+            humor_instruction = (
+                "Humor setting: high. Use clever, tasteful humor and playful "
+                "phrasing when appropriate. Never let jokes obscure the answer."
+            )
+
+        system_prompt += "\n\n" + humor_instruction
 
         if memory_context:
 
@@ -784,6 +819,24 @@ class ProviderManager:
     # ============================================================
     # STATUS
     # ============================================================
+
+    def get_groq_keys(self):
+        provider = self.providers.get("groq")
+        if provider is None:
+            raise ValueError("Groq provider is not available.")
+        return provider.list_key_status()
+
+    def add_groq_key(self, key: str):
+        provider = self.providers["groq"]
+        return provider.add_key(key)
+
+    def select_groq_key(self, index: int):
+        provider = self.providers["groq"]
+        return provider.select_key(index)
+
+    def remove_groq_key(self, index: int):
+        provider = self.providers["groq"]
+        return provider.remove_key(index)
 
     def get_status(self):
 

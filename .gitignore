@@ -8,6 +8,7 @@ venv/
 
 # Environment variables and secrets
 .env
+data/groq_keys.json
 credentials.json
 token.json
 spotify-mcp-server/spotify-config.json

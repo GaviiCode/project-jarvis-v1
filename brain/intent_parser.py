@@ -116,6 +116,14 @@ class IntentParser:
         if intent:
             return intent
 
+        intent = self._parse_groq_key_command(original, text)
+        if intent:
+            return intent
+
+        intent = self._parse_humor(original, text)
+        if intent:
+            return intent
+
         # ----------------------------------------------------
         # Memory
         # ----------------------------------------------------
@@ -367,6 +375,98 @@ class IntentParser:
                     entities={},
                     confidence=1.0,
                 )
+
+        return None
+
+    # ========================================================
+    # HUMOR / PERSONALITY
+    # ========================================================
+
+    @staticmethod
+    def _parse_humor(original: str, text: str):
+        if not re.search(r"\b(?:humor|humour|humorous|funny|funnier|jokes|witty)\b", text):
+            return None
+
+        number = re.search(r"\b(?:to|at|level)\s+(\d{1,3})\b", text)
+        if number:
+            level = max(0, min(100, int(number.group(1))))
+        elif re.search(r"\b(?:more|increase|higher|funni(?:er|est)|boost)\b", text):
+            level = None
+            direction = "increase"
+        elif re.search(r"\b(?:less|decrease|lower|serious|professional|deadpan)\b", text):
+            level = None
+            direction = "decrease"
+        elif re.search(r"\b(?:off|none|zero)\b", text):
+            level = 0
+            direction = None
+        elif re.search(r"\b(?:maximum|max|full|100)\b", text):
+            level = 100
+            direction = None
+        else:
+            return Intent(
+                intent="local_action",
+                entities={"action": "get_humor", "arguments": {}},
+                confidence=0.95,
+            )
+
+        arguments = {"level": level}
+        if level is None:
+            arguments["direction"] = direction
+        return Intent(
+            intent="local_action",
+            entities={"action": "set_humor", "arguments": arguments},
+            confidence=0.97,
+        )
+
+    @staticmethod
+    def _parse_groq_key_command(original: str, text: str):
+        mentions_key = re.search(r"\bkeys?\b", text)
+        has_key_context = re.search(r"\b(?:groq|api)\b", text) or re.search(
+            r"\bmy\s+keys?\b|\bkey\s*\d+\b|\ball\s+keys?\b",
+            text,
+        )
+        if not mentions_key or not has_key_context:
+            return None
+
+        if re.search(r"\b(?:list|show|what|which)\b.*\b(?:all\s+)?(?:my\s+)?keys?\b", text):
+            return Intent(
+                intent="local_action",
+                entities={"action": "list_groq_keys", "arguments": {}},
+                confidence=0.99,
+            )
+
+        match = re.search(r"\b(?:switch|use|select|activate)\b.*?\bkey\s*(\d+)\b", text)
+        if match:
+            return Intent(
+                intent="local_action",
+                entities={
+                    "action": "select_groq_key",
+                    "arguments": {"index": int(match.group(1)) - 1},
+                },
+                confidence=0.99,
+            )
+
+        match = re.search(r"\bremove\b.*?\bkey\s*(\d+)\b", text)
+        if match:
+            return Intent(
+                intent="local_action",
+                entities={
+                    "action": "remove_groq_key",
+                    "arguments": {"index": int(match.group(1)) - 1},
+                },
+                confidence=0.99,
+            )
+
+        match = re.search(r"\badd\b.*?\bkey\b\s+(.+)$", original, re.IGNORECASE)
+        if match:
+            return Intent(
+                intent="local_action",
+                entities={
+                    "action": "add_groq_key",
+                    "arguments": {"key": match.group(1).strip()},
+                },
+                confidence=0.99,
+            )
 
         return None
 

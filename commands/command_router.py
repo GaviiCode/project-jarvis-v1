@@ -365,9 +365,9 @@ class CommandRouter:
                 "[MCP] Tool arguments must be a dictionary.",
             )
 
-        # Opening a webpage is a local OS action, not dependent on an MCP
-        # server being ready. Use the user's default browser without choosing
-        # Chrome, Edge, or any browser installation path.
+        # Open through the operating system's default browser. This also works
+        # for automatic voice wake, where a browser page is not allowed to
+        # create a new tab without a user gesture.
         if (
             str(server_name).strip().lower() == "web"
             and str(tool_name).strip().lower()

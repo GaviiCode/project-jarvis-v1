@@ -26,6 +26,17 @@ def resolve_browser_url(url: str) -> str:
     """Resolve a URL or natural website request to a real HTTP(S) URL."""
 
     value = str(url or "").strip()
+
+    # Providers sometimes wrap a URL in Markdown before returning it from an
+    # intent/tool call. Strip that presentation layer before browser routing.
+    markdown_url = re.search(
+        r"\]\((https?://[^)\s]+)\)",
+        value,
+        re.IGNORECASE,
+    )
+    if markdown_url:
+        value = markdown_url.group(1)
+
     parsed = urlparse(value)
 
     if parsed.scheme and parsed.scheme not in {"http", "https"}:

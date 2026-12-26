@@ -5,7 +5,9 @@
         "auto_switch": true
     },
     "groq": {
-        "model": "openai/gpt-oss-20b"
+        "model": "openai/gpt-oss-20b",
+        "power_model": "openai/gpt-oss-120b",
+        "power_key_index": 2
     },
     "ollama": {
         "model": "llama3:latest"
@@ -15,6 +17,7 @@
     },
     "assistant": {
         "name": "April",
-        "wake_phrase": "april"
+        "wake_phrase": "april",
+        "humor": 100
     }
 }

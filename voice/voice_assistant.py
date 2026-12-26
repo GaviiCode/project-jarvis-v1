@@ -55,6 +55,10 @@ from config.gmail_accounts import (
 from automation.gmail_auth import start_gmail_auth
 from memory.conversation import ConversationMemory
 from automation.reminders import ReminderScheduler
+from config.settings import get_humor_level, set_humor_level
+
+
+BROWSER_NAVIGATION_PREFIX = "JARVIS_BROWSER_NAVIGATE:"
 
 
 class VoiceAssistant:
@@ -4356,6 +4360,33 @@ class VoiceAssistant:
                         f"{item['id']} at {item['due_at']}: {item['message']}"
                         for item in pending
                     )
+            elif action == "get_humor":
+                response = f"My humor level is {get_humor_level()} percent."
+            elif action == "set_humor":
+                level = arguments.get("level")
+                if level is None:
+                    current = get_humor_level()
+                    level = max(0, min(100, current + (10 if arguments.get("direction") == "increase" else -10)))
+                level = set_humor_level(level)
+                response = f"My humor level is now {level} percent."
+            elif action == "list_groq_keys":
+                keys = self.provider_manager.get_groq_keys()
+                active = next((item["index"] + 1 for item in keys if item["active"]), None)
+                response = f"You have {len(keys)} Groq API keys. Active key: {active or 'none'}."
+            elif action == "select_groq_key":
+                index = int(arguments.get("index", 0))
+                self.provider_manager.select_groq_key(index)
+                response = (
+                    f"Groq API key {index + 1} is now active. "
+                    f"I am using {self.provider_manager.get_model()}."
+                )
+            elif action == "add_groq_key":
+                self.provider_manager.add_groq_key(str(arguments.get("key", "")))
+                response = "The Groq API key was added to the local key pool."
+            elif action == "remove_groq_key":
+                index = int(arguments.get("index", 0))
+                self.provider_manager.remove_groq_key(index)
+                response = f"Groq API key {index + 1} was removed."
             else:
                 response = None
 
@@ -4424,6 +4455,22 @@ class VoiceAssistant:
                         command_response
                     ).strip()
                 )
+
+                if response.startswith(
+                    BROWSER_NAVIGATION_PREFIX
+                ):
+                    # Keep the URL marker available to the GUI so it can
+                    # navigate its own browser tab, but never send that
+                    # internal protocol text to speech.
+                    self._emit_response_chunk(response)
+                    spoken_response = (
+                        "Opening the webpage."
+                    )
+                    self._queue_speech(
+                        spoken_response
+                    )
+                    self._finish_tts_session()
+                    return response
 
                 self._emit_response_chunk(
                     response

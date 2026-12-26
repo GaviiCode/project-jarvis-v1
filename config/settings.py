@@ -107,6 +107,35 @@ def get_assistant_name():
     ).strip()
 
 
+def get_humor_level():
+    """Return April's persistent humor level from 0 (deadpan) to 100."""
+
+    config = load_config()
+    assistant = config.get("assistant", {})
+    try:
+        level = int(assistant.get("humor", 75))
+    except (TypeError, ValueError):
+        level = 75
+    return max(0, min(100, level))
+
+
+def set_humor_level(level):
+    """Persist April's humor level and return the normalized value."""
+
+    try:
+        normalized = int(level)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Humor must be a number from 0 to 100.") from error
+
+    if not 0 <= normalized <= 100:
+        raise ValueError("Humor must be a number from 0 to 100.")
+
+    config = load_config()
+    config.setdefault("assistant", {})["humor"] = normalized
+    save_config(config)
+    return normalized
+
+
 def get_wake_phrase():
     """
     Return the configured wake phrase.

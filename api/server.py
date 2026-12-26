@@ -12,13 +12,15 @@ from brain.intent_parser import IntentParser
 
 from voice.voice_assistant import VoiceAssistant
 from voice.wake_word import WakeWordDetector
-from automation.browser import open_default_browser, resolve_browser_url
+from automation.browser import open_default_browser
 from automation.app_launcher import launch_application
 from config.gmail_accounts import account_names, active_account, switch_account
 from memory.conversation import ConversationMemory
 
 from config.settings import (
+    get_humor_level,
     get_wake_phrase,
+    set_humor_level,
     set_wake_phrase,
 )
 
@@ -351,8 +353,7 @@ def handle_text_web_command(message: str) -> str | None:
 
         if tool in {"open", "open_in_browser", "openbrowser"}:
             try:
-                resolved_url = resolve_browser_url(arguments.get("url", ""))
-                return f"JARVIS_BROWSER_NAVIGATE:{resolved_url}"
+                return open_default_browser(arguments.get("url", ""))
             except Exception as error:
                 return f"I could not find a webpage to open: {error}"
 
@@ -393,6 +394,45 @@ def handle_text_local_command(message: str) -> str | None:
             return None
 
         if entities.get("action") != "launch_application":
+            if entities.get("action") == "list_groq_keys":
+                keys = provider_manager.get_groq_keys()
+                active = next((item["index"] + 1 for item in keys if item["active"]), None)
+                return f"You have {len(keys)} Groq API keys. Active key: {active or 'none'}."
+
+            if entities.get("action") == "select_groq_key":
+                arguments = entities.get("arguments", {})
+                index = int(arguments.get("index", 0))
+                provider_manager.select_groq_key(index)
+                return (
+                    f"Groq API key {index + 1} is now active. "
+                    f"Using {provider_manager.get_model()}."
+                )
+
+            if entities.get("action") == "add_groq_key":
+                arguments = entities.get("arguments", {})
+                provider_manager.add_groq_key(str(arguments.get("key", "")))
+                return "The Groq API key was added to the local key pool."
+
+            if entities.get("action") == "remove_groq_key":
+                arguments = entities.get("arguments", {})
+                index = int(arguments.get("index", 0))
+                provider_manager.remove_groq_key(index)
+                return f"Groq API key {index + 1} was removed."
+
+            if entities.get("action") == "get_humor":
+                return f"April's humor level is {get_humor_level()}%."
+
+            if entities.get("action") == "set_humor":
+                arguments = entities.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    arguments = {}
+                level = arguments.get("level")
+                if level is None:
+                    current = get_humor_level()
+                    level = max(0, min(100, current + (10 if arguments.get("direction") == "increase" else -10)))
+                level = set_humor_level(level)
+                return f"April's humor level is now {level}%."
+
             if entities.get("action") == "list_gmail_accounts":
                 names = account_names()
                 return (
@@ -463,8 +503,20 @@ class ProviderRequest(BaseModel):
     provider: str
 
 
+class GroqKeyRequest(BaseModel):
+    key: str
+
+
+class GroqKeyIndexRequest(BaseModel):
+    index: int
+
+
 class WakePhraseRequest(BaseModel):
     wake_phrase: str
+
+
+class HumorRequest(BaseModel):
+    humor: int
 
 
 # ============================================================
@@ -497,6 +549,8 @@ def health():
 
             "wake_phrase":
                 voice_state["wake_phrase"],
+
+            "humor": get_humor_level(),
 
             "sleeping":
                 voice_state["sleeping"],
@@ -576,6 +630,66 @@ def set_provider(request: ProviderRequest):
             status_code=500,
             detail=str(error),
         )
+
+
+# ============================================================
+# GROQ API KEY POOL
+# ============================================================
+
+@app.get("/groq/keys")
+def get_groq_keys():
+    try:
+        return {
+            "success": True,
+            "keys": provider_manager.get_groq_keys(),
+        }
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/groq/keys")
+def add_groq_key(request: GroqKeyRequest):
+    try:
+        index = provider_manager.add_groq_key(request.key)
+        return {
+            "success": True,
+            "index": index,
+            "keys": provider_manager.get_groq_keys(),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.post("/groq/keys/active")
+def select_groq_key(request: GroqKeyIndexRequest):
+    try:
+        index = provider_manager.select_groq_key(request.index)
+        return {
+            "success": True,
+            "active_index": index,
+            "model": provider_manager.get_model(),
+            "keys": provider_manager.get_groq_keys(),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+@app.delete("/groq/keys/{index}")
+def remove_groq_key(index: int):
+    try:
+        provider_manager.remove_groq_key(index)
+        return {
+            "success": True,
+            "keys": provider_manager.get_groq_keys(),
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=str(error))
 
 
 # ============================================================
@@ -914,6 +1028,31 @@ def update_wake_phrase(
 
 
 # ============================================================
+# HUMOR SETTING
+# ============================================================
+
+@app.get("/assistant/humor")
+def get_current_humor():
+    return {"success": True, "humor": get_humor_level()}
+
+
+@app.post("/assistant/humor")
+def update_humor(request: HumorRequest):
+    try:
+        level = set_humor_level(request.humor)
+        return {
+            "success": True,
+            "humor": level,
+            "message": f"Humor setting updated to {level}%.",
+        }
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        print(f"[HUMOR ERROR] {error}")
+        raise HTTPException(status_code=500, detail=str(error))
+
+
+# ============================================================
 # SLEEP COMMAND DETECTION
 # ============================================================
 
@@ -963,6 +1102,24 @@ def put_jarvis_to_sleep():
     listening for the configured wake phrase.
     """
 
+    sleep_response = (
+        "Going to sleep, Sir. Say April whenever you need me."
+    )
+
+    # Speak the confirmation before changing the state to sleeping. The
+    # previous implementation only updated voice_state, so the GUI showed a
+    # message but April stayed silent.
+    if voice_available and voice_assistant is not None:
+        try:
+            # Sleep can be detected immediately after an interruption, so
+            # clear that stale cancellation flag before the final response.
+            voice_assistant.interrupt_event.clear()
+            voice_assistant.response_cancelled.clear()
+            voice_assistant._emit_response_chunk(sleep_response)
+            voice_assistant.speak_and_wait(sleep_response)
+        except Exception as error:
+            print(f"[SLEEP] Could not speak confirmation: {error}")
+
     with voice_lock:
 
         voice_state["state"] = "sleeping"
@@ -974,11 +1131,11 @@ def put_jarvis_to_sleep():
         voice_state["wake_listening"] = True
 
         voice_state["response"] = (
-            "Going to sleep."
+            sleep_response
         )
 
         voice_state["response_stream"] = (
-            "Going to sleep."
+            sleep_response
         )
 
         voice_state["error"] = None
@@ -1282,7 +1439,7 @@ def voice_process(
                 "message": message,
 
                 "response":
-                    "Going to sleep.",
+                    "Going to sleep, Sir. Say April whenever you need me.",
 
                 "sleeping": True,
 
