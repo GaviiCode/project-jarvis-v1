@@ -194,3 +194,25 @@ def set_wake_phrase(wake_phrase):
     save_config(config)
 
     return wake_phrase
+
+
+def get_interruption_settings():
+    """How talking over April stops her: {"any_word", "threshold"}."""
+
+    saved = load_config().get("interruption", {})
+    try:
+        threshold = float(saved.get("threshold", 0.015))
+    except (TypeError, ValueError):
+        threshold = 0.015
+    return {
+        "any_word": bool(saved.get("any_word", True)),
+        "threshold": max(0.001, min(0.5, threshold)),
+    }
+
+
+def set_interruption_threshold(threshold):
+    """Save how loudly someone must talk to stop April."""
+
+    config = load_config()
+    config.setdefault("interruption", {})["threshold"] = round(float(threshold), 4)
+    save_config(config)

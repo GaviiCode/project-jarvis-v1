@@ -21,6 +21,13 @@ from voice.speech_capture import SpeechCapture
 from voice.stt import SpeechToText
 from voice.tts_engine import TextToSpeech
 from voice.speech_formatter import SpeechFormatter
+from voice.interruption import (
+    EchoCanceller,
+    InterruptionDetector,
+    InterruptionListener,
+    Settings as InterruptionSettings,
+    read_wav,
+)
 from voice.interruption_parser import InterruptionParser
 
 from providers.provider_manager import ProviderManager
@@ -64,7 +71,11 @@ from automation.web_commands import shutdown as shutdown_browser
 from control.agent import agent as pc_agent
 from control.commands import handle_pc_action, is_pc_action
 from security.commands import handle_security_action, is_security_action
-from config.settings import get_humor_level, set_humor_level
+from config.settings import (
+    get_humor_level,
+    get_interruption_settings,
+    set_humor_level,
+)
 
 
 BROWSER_NAVIGATION_PREFIX = "JARVIS_BROWSER_NAVIGATE:"
@@ -114,17 +125,12 @@ class VoiceAssistant:
 
     INTERRUPTION:
 
-        While JARVIS is speaking, a separate short-lived
-        microphone listener watches for deliberate commands.
+        While JARVIS is speaking, any real words said clearly
+        and loudly enough stop her (see voice/interruption.py).
+        Noise, quiet talk and her own voice do not.
 
-        "Jarvis"
-        "Stop"
-        "Jarvis stop"
-        "Stop Jarvis"
-
-        immediately stop playback.
-
-    Normal/long speech is ignored.
+        While she is only thinking or working, short commands
+        like "stop" or "Jarvis" cancel the answer.
 
     MCP:
 
@@ -414,6 +420,9 @@ class VoiceAssistant:
 
         self.pending_audio = {}
 
+        # Text of each chunk, so April can recognize her own words.
+        self.spoken_texts = {}
+
         # ==================================================
         # AUDIO ORDER
         # ==================================================
@@ -451,6 +460,13 @@ class VoiceAssistant:
         )
 
         self.interrupt_thread = None
+
+        self.interrupt_listener = None
+
+        # Kept between answers: how April sounds through this microphone.
+        self.echo_canceller = EchoCanceller()
+
+        self.interrupt_vad = None
 
         # Optional callback(text) -> bool. While set, it is offered
         # everything overheard during playback; True means it was handled
@@ -2997,9 +3013,80 @@ class VoiceAssistant:
     # INTERRUPTION LISTENER
     # ======================================================
 
+    def _create_interrupt_listener(self):
+
+        try:
+
+            settings = InterruptionSettings(
+                **get_interruption_settings()
+            )
+
+        except Exception as error:
+
+            print(f"[INTERRUPT] Using default settings: {error}")
+
+            settings = InterruptionSettings()
+
+        if self.interrupt_vad is None:
+
+            # Separate from self.vad, which listen() uses.
+            self.interrupt_vad = VoiceActivityDetector()
+
+        self.interrupt_vad.model.reset_states()
+
+        return InterruptionListener(
+            InterruptionDetector(
+                self.interrupt_vad.speech_probability,
+                lambda audio: self.stt.recognize_quickly(
+                    audio,
+                    expected="April, stop. Wait.",
+                ),
+                self.echo_canceller,
+                settings,
+            ),
+            self._get_interrupt_device(),
+        )
+
+    def _barge_in_worker(
+        self,
+        listener,
+    ):
+        """Stop April when the user talks over her."""
+
+        def active():
+
+            return (
+                self.interrupt_thread
+                is threading.current_thread()
+                and not self.interrupt_listener_stop.is_set()
+                and not self.tts_shutdown.is_set()
+                and not self.interrupt_event.is_set()
+            )
+
+        try:
+
+            heard = listener.run(active)
+
+        except Exception as error:
+
+            print(f"[INTERRUPT] Listener error: {error}")
+
+            return
+
+        if heard:
+
+            print(f"[INTERRUPT] 🛑 Stopped by: {heard}")
+
+            self.interrupt_event.set()
+
+            self.response_cancelled.set()
+
+            self._stop_audio_now()
+
     def _interrupt_listener_worker(
         self,
     ):
+        """Used while an overheard callback is set, see speak_and_wait()."""
 
         print(
             "[INTERRUPT] Listener started."
@@ -3249,15 +3336,26 @@ class VoiceAssistant:
 
             return
 
-        self.interrupt_event.clear()
-
+        # interrupt_event is not cleared here: that could undo a stop that
+        # arrived at this very moment. process() and speak_and_wait() clear it.
         self.interrupt_listener_stop.clear()
+
+        self.interrupt_listener = None
+
+        target, arguments = self._interrupt_listener_worker, ()
+
+        if self.overheard_callback is None:
+
+            self.interrupt_listener = self._create_interrupt_listener()
+
+            target = self._barge_in_worker
+
+            arguments = (self.interrupt_listener,)
 
         self.interrupt_thread = (
             threading.Thread(
-                target=(
-                    self._interrupt_listener_worker
-                ),
+                target=target,
+                args=arguments,
                 name="JARVIS-Interrupt-Listener",
                 daemon=True,
             )
@@ -3287,6 +3385,8 @@ class VoiceAssistant:
             )
 
         self.interrupt_thread = None
+
+        self.interrupt_listener = None
 
     # ======================================================
     # IMMEDIATE AUDIO STOP
@@ -3374,6 +3474,8 @@ class VoiceAssistant:
             )
 
             self.pending_audio.clear()
+
+            self.spoken_texts.clear()
 
             self.next_playback_id = (
                 self.next_speech_id
@@ -3491,6 +3593,8 @@ class VoiceAssistant:
 
             speech_id, text = item
 
+            self.spoken_texts[speech_id] = text
+
             audio_file = None
 
             try:
@@ -3591,6 +3695,30 @@ class VoiceAssistant:
 
             return 0.0
 
+    def _tell_interrupt_listener(
+        self,
+        audio_file,
+        text,
+    ):
+        """Announce what is about to play, so April ignores her own voice."""
+
+        listener = self.interrupt_listener
+
+        if listener is None:
+
+            return
+
+        try:
+
+            listener.april_plays(
+                read_wav(audio_file),
+                text,
+            )
+
+        except Exception as error:
+
+            print(f"[INTERRUPT] Could not read April's audio: {error}")
+
     # ======================================================
     # PLAYBACK WORKER
     # ======================================================
@@ -3633,6 +3761,11 @@ class VoiceAssistant:
 
                 self.next_playback_id += 1
 
+            text = self.spoken_texts.pop(
+                current_id,
+                "",
+            )
+
             if (
                 self.interrupt_event.is_set()
             ):
@@ -3661,6 +3794,11 @@ class VoiceAssistant:
                     self._wav_duration(
                         audio_file
                     )
+                )
+
+                self._tell_interrupt_listener(
+                    audio_file,
+                    text,
                 )
 
                 try:

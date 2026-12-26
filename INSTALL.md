@@ -123,6 +123,21 @@ windows, add words from their titles to `data/config.json`:
 Apps running as administrator can't be controlled. `data/pc_control.log` lists what
 was done, without pictures or typed text.
 
+Interrupting April
+
+Talk over April and she stops. It takes real words, said at a normal voice towards
+the microphone. She ignores noise, "hmm", quiet talk and her own voice. A short
+command such as "stop", "wait" or "April" also works when said a bit quieter, and is
+the only thing that cancels an answer she is still working on.
+
+To set the loudness for your microphone and room, close April and run:
+
+`.venv\Scripts\python.exe scripts\test_interruption.py --save`
+
+It is stored in `data/config.json` as `"interruption": {"threshold": 0.015}`. Raise it
+if quiet talk stops her, lower it if you have to raise your voice. Add
+`"any_word": false` to go back to stopping only on commands.
+
 Spotify credentials
 
 Hermes connections

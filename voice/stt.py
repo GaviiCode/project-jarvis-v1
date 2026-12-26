@@ -104,3 +104,29 @@ class SpeechToText:
         text = " ".join(text_parts).strip()
         print(f"[STT] Result: {text}")
         return text
+
+    def recognize_quickly(self, audio, expected=None):
+        """Return (text, confidence) for a short clip, faster than transcribe().
+
+        confidence is Whisper's average log probability: near 0 is certain.
+        `expected` is a hint with words that are likely to be said.
+        """
+
+        segments, _ = self.model.transcribe(
+            np.asarray(audio, dtype=np.float32),
+            language="en",
+            beam_size=1,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            without_timestamps=True,
+            vad_filter=False,
+            hotwords=expected,
+            max_new_tokens=32,
+        )
+        segments = [item for item in segments if item.no_speech_prob < 0.6]
+        if not segments:
+            return "", -10.0
+        return (
+            " ".join(item.text.strip() for item in segments),
+            min(item.avg_logprob for item in segments),
+        )
