@@ -2,7 +2,18 @@ from __future__ import annotations
 
 import re
 from brain.models import Intent
+from automation.browser import is_known_site, site_key
+from automation.browser_control import controller as browser_controller
 from automation.reminders import parse_due_time
+from automation.web_phrases import (
+    has_web_words,
+    is_idiom,
+    is_web_target,
+    parse_browser_control,
+    parse_site_search,
+    split_target,
+    tidy,
+)
 from security.commands import parse_command as parse_security_command
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,6 +29,13 @@ class Intent:
     intent: str
     entities: dict[str, Any]
     confidence: float = 1.0
+
+
+# Sites that open in the browser even when an app of that name is installed.
+WEB_FIRST_SITES = {
+    "youtube", "spotify", "google", "wikipedia", "gmail", "gmail inbox", "facebook",
+    "instagram", "linkedin", "reddit", "accaglobal", "browser",
+}
 
 
 # ============================================================
@@ -102,6 +120,17 @@ class IntentParser:
         # ----------------------------------------------------
 
         intent = self._parse_security(text)
+        if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # Controlling the open browser page
+        #
+        # Checked early: "type hello in the email box" must not
+        # become a Gmail command.
+        # ----------------------------------------------------
+
+        intent = self._parse_browser_control(original)
         if intent:
             return intent
 
@@ -1433,28 +1462,29 @@ class IntentParser:
             flags=re.IGNORECASE,
         )
 
-        web_words = re.compile(
-            r"\b(?:website|webpage|homepage|home page|browser|internet|url|link|page)\b|"
-            r"https?://|www\.",
-            re.IGNORECASE,
-        )
-        if web_words.search(cleaned):
-            return None
-
-        # Well-known sites open in the browser unless the user explicitly
-        # asks for the app ("open the Spotify app").
-        site_names = re.compile(
-            r"\b(?:youtube|spotify|google|wikipedia|gmail|facebook|instagram|"
-            r"linkedin|reddit|accaglobal)\b",
-            re.IGNORECASE,
-        )
+        cleaned = tidy(cleaned)
         asks_for_app = re.search(
             r"\b(?:app|application|program)\s*$",
             cleaned,
             re.IGNORECASE,
         )
-        if site_names.search(cleaned) and not asks_for_app:
-            return None
+        opened = re.match(
+            r"^(?:launch|start|run|open(?:\s+up)?)\s+(.+)$",
+            cleaned,
+            re.IGNORECASE,
+        )
+
+        # Well-known sites open in the browser unless the user explicitly
+        # asks for the app ("open the Spotify app"). Other names, such as
+        # Discord, open the installed app first and the website otherwise.
+        if opened and not asks_for_app:
+            target = opened.group(1)
+            if site_key(target) in WEB_FIRST_SITES:
+                return None
+            if has_web_words(original):
+                return None
+            if is_web_target(target) and not is_known_site(target):
+                return None
 
         app_match = re.match(
             r"^(?:please\s+)?(?:launch|start|run)\s+(?:the\s+)?(.+?)\s*$",
@@ -1492,7 +1522,16 @@ class IntentParser:
             intent="local_action",
             entities={
                 "action": "launch_application",
-                "arguments": {"name": name},
+                "arguments": {
+                    "name": name,
+                    "kind": (
+                        "app"
+                        if asks_for_app
+                        else "any"
+                        if re.match(r"open\b", cleaned, re.IGNORECASE)
+                        else "launch"
+                    ),
+                },
             },
             confidence=0.99,
         )
@@ -1573,75 +1612,41 @@ class IntentParser:
         # Open / visit / go to
         # ----------------------------------------------------
 
-        natural_open_patterns = (
-            r"^(?:please\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?"
-            r"(?:open|visit|show me|bring up|pull up|take me to|go to)\s+(.+?)\s*$",
-            r"^(?:please\s+)?(?:take me to|bring up|pull up|show me|visit|go to)"
-            r"\s+(.+?)\s*$",
-            r"^(?:i\s+(?:want|would like|need)\s+to)\s+"
-            r"(?:open|visit|see|go to)\s+(.+?)\s*$",
-            r"^(?:let us|let's)\s+go to\s+(.+?)\s*$",
-        )
+        site_search = parse_site_search(original)
+        if site_search:
+            return self._open_website(site_search)
 
-        natural_open_match = None
-        for pattern in natural_open_patterns:
-            natural_open_match = re.match(
-                pattern,
-                original,
-                re.IGNORECASE,
-            )
-            if natural_open_match:
-                break
-
-        if natural_open_match:
-            target = natural_open_match.group(1).strip()
-            if url_match:
-                target = url_match.group(1).strip()
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "web",
-                    "tool": "open_in_browser",
-                    "arguments": {
-                        "url": self._normalize_url(target)
-                    },
-                },
-                confidence=0.98,
-            )
-
+        # These always mean "open", so anything after them is a target.
         open_match = re.match(
-            r"^(?:open|visit|go to|navigate to)"
-            r"\s+(?:this\s+)?(?:website\s+)?(.+?)\s*$",
+            r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+            r"(?:now\s+)?(?:open(?:\s+up)?|visit|navigate to)\s+(.+)$",
             original,
             re.IGNORECASE,
         )
-
         if open_match:
+            return self._open_website(split_target(open_match.group(1)))
 
-            target = open_match.group(1).strip()
+        go_match = re.match(
+            r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+            r"(?:now\s+)?(?:take me to|go to)\s+(.+)$",
+            original,
+            re.IGNORECASE,
+        )
+        if go_match and not is_idiom(go_match.group(1)):
+            return self._open_website(split_target(go_match.group(1)))
 
-            # If a URL exists, prefer it.
-
-            if url_match:
-
-                target = url_match.group(1).strip()
-
-            url = self._normalize_url(
-                target
-            )
-
-            return Intent(
-                intent="mcp_tool",
-                entities={
-                    "server": "web",
-                    "tool": "open_in_browser",
-                    "arguments": {
-                        "url": url
-                    },
-                },
-                confidence=1.0,
-            )
+        # "Show me my emails" and "I want to see a film" are ordinary chat, so
+        # these need something that is clearly a website.
+        loose_match = re.match(
+            r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+            r"(?:show me|bring up|pull up|"
+            r"i\s+(?:want|would like|need)\s+to\s+(?:open|visit|see|go to)|"
+            r"(?:let us|let's)\s+go to)\s+(.+)$",
+            original,
+            re.IGNORECASE,
+        )
+        if loose_match and is_web_target(loose_match.group(1)):
+            return self._open_website(split_target(loose_match.group(1)))
 
         # ----------------------------------------------------
         # Bare URL
@@ -1760,6 +1765,45 @@ class IntentParser:
                     )
 
         return None
+
+    # ========================================================
+    # OPENING SITES AND CONTROLLING THE BROWSER
+    # ========================================================
+
+    @staticmethod
+    def _open_website(arguments: dict):
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "web",
+                "tool": "open_in_browser",
+                "arguments": arguments,
+            },
+            confidence=0.98,
+        )
+
+    @staticmethod
+    def _parse_browser_control(original: str):
+
+        arguments = parse_browser_control(
+            original,
+            is_open=browser_controller.is_open(),
+            recent=browser_controller.used_recently(),
+            pending=browser_controller.has_pending(),
+        )
+        if arguments is None:
+            return None
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "web",
+                "tool": "browser_control",
+                "arguments": arguments,
+            },
+            confidence=0.99,
+        )
 
     # ========================================================
     # WEB SEARCH

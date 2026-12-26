@@ -34,3 +34,6 @@ models/stt/
 
 # Setup-managed external GUI dependency
 .dependencies/
+
+# Old JARVIS browser profile (may hold site sign-ins)
+data/browser_profile/

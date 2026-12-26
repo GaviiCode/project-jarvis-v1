@@ -14,8 +14,13 @@ from voice.voice_assistant import VoiceAssistant
 from voice.audio import AudioNormalizer
 from voice.clap_detector import ClapWatcher
 from voice.wake_word import WakeWordDetector
-from automation.browser import open_default_browser
-from automation.app_launcher import launch_application
+from automation.web_commands import (
+    handle_web_action,
+    is_web_action,
+    open_app_or_site,
+    shows_page_text,
+)
+from automation.web_commands import shutdown as shutdown_browser
 from api.security_routes import router as security_router
 from security.commands import (
     handle_security_action,
@@ -281,6 +286,12 @@ except Exception as error:
 # that case cleanly (it just reports the current state).
 # ============================================================
 
+@app.on_event("shutdown")
+def _close_browser():
+
+    shutdown_browser()
+
+
 @app.on_event("startup")
 def _auto_start_voice_worker():
 
@@ -368,6 +379,10 @@ def get_text_chat_memory_context(message: str):
         return None
 
 
+class PageReply(str):
+    """A reply that quotes a web page and must stay out of the AI's history."""
+
+
 def handle_text_web_command(message: str) -> str | None:
     """Execute web intents from GUI text chat before invoking the LLM."""
 
@@ -392,11 +407,9 @@ def handle_text_web_command(message: str) -> str | None:
         if not isinstance(arguments, dict):
             arguments = {}
 
-        if tool in {"open", "open_in_browser", "openbrowser"}:
-            try:
-                return open_default_browser(arguments.get("url", ""))
-            except Exception as error:
-                return f"I could not find a webpage to open: {error}"
+        if is_web_action("web", tool):
+            reply = handle_web_action(tool, arguments)
+            return PageReply(reply) if shows_page_text(tool, arguments) else reply
 
         if not voice_available or voice_assistant is None:
             return None
@@ -527,7 +540,10 @@ def handle_text_local_command(message: str) -> str | None:
         arguments = entities.get("arguments", {})
         if not isinstance(arguments, dict):
             arguments = {}
-        return launch_application(str(arguments.get("name", "")))
+        return open_app_or_site(
+            str(arguments.get("name", "")),
+            str(arguments.get("kind", "any")),
+        )
     except Exception as error:
         print(f"[LOCAL APP ERROR] {error}")
         return f"I could not open that application: {error}"
@@ -817,8 +833,9 @@ def chat(request: ChatRequest):
 
     web_response = handle_text_web_command(message)
     if web_response is not None:
-        text_conversation.add_user_message(message)
-        text_conversation.add_assistant_message(web_response)
+        if not isinstance(web_response, PageReply):
+            text_conversation.add_user_message(message)
+            text_conversation.add_assistant_message(web_response)
         return StreamingResponse(
             iter([web_response]),
             media_type="text/plain; charset=utf-8",

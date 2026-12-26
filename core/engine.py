@@ -11,8 +11,11 @@ from commands.command_router import CommandRouter
 from core.config import Config
 from core.logger import Logger
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
-from automation.browser import open_default_browser
-from automation.app_launcher import launch_application
+from automation.web_commands import (
+    handle_web_action,
+    is_web_action,
+    open_app_or_site,
+)
 from security.commands import handle_security_action, is_security_action
 from config.gmail_accounts import (
     account_names,
@@ -2092,8 +2095,9 @@ class JarvisEngine:
                 return response
 
             if entities.get("action") == "launch_application":
-                response = launch_application(
-                    str(arguments.get("name", ""))
+                response = open_app_or_site(
+                    str(arguments.get("name", "")),
+                    str(arguments.get("kind", "any")),
                 )
                 self._print_response(response)
                 return response
@@ -2108,13 +2112,11 @@ class JarvisEngine:
 
             if request:
 
-                if (
-                    str(request.get("server", "")).lower() == "web"
-                    and str(request.get("tool", "")).lower()
-                    in {"open", "open_in_browser", "openbrowser"}
+                if is_web_action(
+                    request.get("server"), request.get("tool")
                 ):
-                    response = open_default_browser(
-                        request.get("arguments", {}).get("url", "")
+                    response = handle_web_action(
+                        request.get("tool"), request.get("arguments")
                     )
                     self._print_response(response)
                     return response

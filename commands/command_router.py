@@ -1,7 +1,7 @@
 from commands.memory_commands import MemoryCommands
 from commands.provider_commands import ProviderCommands
 from commands.model_commands import ModelCommands
-from automation.browser import open_default_browser
+from automation.web_commands import handle_web_action, is_web_action
 
 
 class CommandRouter:
@@ -365,17 +365,13 @@ class CommandRouter:
                 "[MCP] Tool arguments must be a dictionary.",
             )
 
-        # Open through the operating system's default browser. This also works
+        # Websites open in the browser window JARVIS controls. This also works
         # for automatic voice wake, where a browser page is not allowed to
         # create a new tab without a user gesture.
-        if (
-            str(server_name).strip().lower() == "web"
-            and str(tool_name).strip().lower()
-            in {"open", "open_in_browser", "openbrowser"}
-        ):
+        if is_web_action(server_name, tool_name):
             return (
                 True,
-                open_default_browser(arguments.get("url", "")),
+                handle_web_action(tool_name, arguments),
             )
 
         try:

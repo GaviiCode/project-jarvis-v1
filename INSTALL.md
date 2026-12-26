@@ -77,6 +77,30 @@ TAVILY_API_KEY
 Web search and webpage reading work through JARVIS’s built-in web MCP server
 without a Tavily key. `TAVILY_API_KEY` is optional.
 
+Websites
+
+JARVIS opens sites in your own Chrome, where you are already signed in. To let it
+also click, type and scroll there, do this once:
+
+1. In the Chrome profile you want JARVIS to use, install the Playwright Extension:
+   https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm
+2. Open the extension and copy its token into `.env` as `JARVIS_BROWSER_TOKEN`.
+   Treat it like a password: programs that have it can control that profile.
+3. Open `chrome://version` in that profile. Put the last part of "Profile Path",
+   for example `Profile 1`, in `.env` as `JARVIS_CHROME_PROFILE`.
+
+JARVIS controls only the tabs it opens, in a tab group named JARVIS, and any you
+share with it. It asks before clicking things like buy, send or delete, and never
+types into password or card boxes.
+
+`Open the careers page on Stripe`
+
+`Now open the pricing page`
+
+`Open YouTube and search for lofi`
+
+`Click sign in`, `Scroll down`, `Go back` or `Close the browser`
+
 Spotify credentials
 
 Hermes connections

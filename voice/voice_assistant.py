@@ -55,6 +55,12 @@ from config.gmail_accounts import (
 from automation.gmail_auth import start_gmail_auth
 from memory.conversation import ConversationMemory
 from automation.reminders import ReminderScheduler
+from automation.web_commands import (
+    is_web_action,
+    open_app_or_site,
+    shows_page_text,
+)
+from automation.web_commands import shutdown as shutdown_browser
 from security.commands import handle_security_action, is_security_action
 from config.settings import get_humor_level, set_humor_level
 
@@ -4424,6 +4430,11 @@ class VoiceAssistant:
                 )
             elif action == "reauthenticate_gmail":
                 response = self.reauthenticate_gmail()
+            elif action == "launch_application":
+                response = open_app_or_site(
+                    str(arguments.get("name", "")),
+                    str(arguments.get("kind", "any")),
+                )
             elif action == "list_gmail_accounts":
                 from config.gmail_accounts import account_names, active_account
                 response = (
@@ -4480,6 +4491,16 @@ class VoiceAssistant:
                 self._queue_speech(response)
                 self._finish_tts_session()
                 return response
+
+        # Replies that quote a web page stay out of the AI's chat history.
+        if intent.intent == "mcp_tool":
+            entities = intent.entities or {}
+            if is_web_action(
+                entities.get("server"), entities.get("tool")
+            ) and shows_page_text(
+                entities.get("tool"), entities.get("arguments")
+            ):
+                self._private_turn = True
 
         # ==================================================
         # COMMAND ROUTER
@@ -5026,6 +5047,14 @@ class VoiceAssistant:
         try:
 
             self.tts.stop()
+
+        except Exception:
+
+            pass
+
+        try:
+
+            shutdown_browser()
 
         except Exception:
 
