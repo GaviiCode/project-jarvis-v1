@@ -4,6 +4,7 @@ import re
 from brain.models import Intent
 from automation.reminders import parse_due_time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 
@@ -637,7 +638,7 @@ class IntentParser:
 
             if has_unread and has_today:
 
-                query = "is:unread after:today"
+                query = f"is:unread {self._gmail_today()}"
 
                 label = "unread today"
 
@@ -649,7 +650,7 @@ class IntentParser:
 
             elif has_today:
 
-                query = "after:today"
+                query = self._gmail_today()
 
                 label = "today"
 
@@ -673,7 +674,7 @@ class IntentParser:
         if wants_who:
 
             query = (
-                "after:today"
+                self._gmail_today()
                 if has_today
                 else "in:inbox"
             )
@@ -700,9 +701,25 @@ class IntentParser:
                 ),
             )
 
-        if wants_today and wants_read:
+        # ----------------------------------------------------
+        # Plain unread (no count/who/latest matched above)
+        # ----------------------------------------------------
+
+        if has_unread:
+
             return self._gmail_search(
-                query="after:today",
+                query=(
+                    f"is:unread {self._gmail_today()}"
+                    if has_today
+                    else "is:unread"
+                ),
+                max_results=10,
+                action="summarize_results",
+            )
+
+        if has_today and wants_read:
+            return self._gmail_search(
+                query=self._gmail_today(),
                 max_results=50,
                 action=(
                     "read_full_results"
@@ -710,18 +727,6 @@ class IntentParser:
                     else "subjects_results"
                 ),
                 label="received today",
-            )
-
-        # ----------------------------------------------------
-        # Plain unread (no count/who/latest matched above)
-        # ----------------------------------------------------
-
-        if has_unread:
-
-            query = (
-                "is:unread after:today"
-                if has_today
-                else "is:unread"
             )
 
         if wants_read and self._contains_any(text, ("all emails", "all email", "every email")):
@@ -734,12 +739,6 @@ class IntentParser:
                     else "subjects_results"
                 ),
                 label="your emails",
-            )
-
-            return self._gmail_search(
-                query=query,
-                max_results=10,
-                action="summarize_results",
             )
 
         # ----------------------------------------------------
@@ -892,6 +891,24 @@ class IntentParser:
     # ========================================================
     # GMAIL SEARCH BUILDER
     # ========================================================
+
+    @staticmethod
+    def _gmail_today(now: datetime | None = None) -> str:
+        """
+        Return a Gmail filter for mail received since local midnight.
+
+        Gmail does not understand "after:today", and it reads plain dates
+        as midnight Pacific time, so an exact timestamp is used instead.
+        """
+
+        midnight = (now or datetime.now()).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+
+        return f"after:{int(midnight.timestamp())}"
 
     @staticmethod
     def _gmail_search(
@@ -1225,8 +1242,15 @@ class IntentParser:
     # ========================================================
 
     def _parse_reminder(self, original: str, text: str):
-        if not re.search(r"\b(?:remind|reminder)\b", text):
+        if not re.search(r"\bremind(?:ers?)?\b", text):
             return None
+
+        # Allow "Jarvis, remind me ..." as well as "remind me ...".
+        text = re.sub(
+            r"^(?:(?:hey|okay|ok)\s+)?(?:jarvis|april)\s*[,\-:]?\s+",
+            "",
+            text,
+        )
 
         if re.search(r"\b(?:list|show|what are)\b.*\breminders?\b", text):
             return Intent(
@@ -1295,12 +1319,25 @@ class IntentParser:
 
         web_words = re.compile(
             r"\b(?:website|webpage|homepage|home page|browser|internet|url|link|page)\b|"
-            r"https?://|www\.|"
+            r"https?://|www\.",
+            re.IGNORECASE,
+        )
+        if web_words.search(cleaned):
+            return None
+
+        # Well-known sites open in the browser unless the user explicitly
+        # asks for the app ("open the Spotify app").
+        site_names = re.compile(
             r"\b(?:youtube|spotify|google|wikipedia|gmail|facebook|instagram|"
             r"linkedin|reddit|accaglobal)\b",
             re.IGNORECASE,
         )
-        if web_words.search(cleaned):
+        asks_for_app = re.search(
+            r"\b(?:app|application|program)\s*$",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if site_names.search(cleaned) and not asks_for_app:
             return None
 
         app_match = re.match(

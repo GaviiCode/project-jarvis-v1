@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from brain.intent_parser import IntentParser
 
 
@@ -52,3 +54,28 @@ def test_authentication_variants_are_local_actions():
         intent = IntentParser().parse(phrase)
         assert intent.intent == "local_action"
         assert intent.entities["action"] == "reauthenticate_gmail"
+
+
+def test_unread_emails_are_summarized():
+    intent = IntentParser().parse("Show my unread emails")
+    assert intent.entities["arguments"]["query"] == "is:unread"
+    assert intent.entities["arguments"]["_jarvis_action"] == "summarize_results"
+
+
+def test_today_filter_is_local_midnight():
+    query = IntentParser._gmail_today(datetime(2026, 12, 26, 15, 45, 30))
+    timestamp = int(query.removeprefix("after:"))
+    assert datetime.fromtimestamp(timestamp) == datetime(2026, 12, 26)
+
+
+def test_today_requests_use_a_real_timestamp():
+    today = IntentParser._gmail_today()
+    for phrase, expected in (
+        ("Read all emails I received today", today),
+        ("How many emails today", today),
+        ("Who emailed me today", today),
+        ("How many unread emails today", f"is:unread {today}"),
+        ("Show today's unread emails", f"is:unread {today}"),
+    ):
+        intent = IntentParser().parse(phrase)
+        assert intent.entities["arguments"]["query"] == expected, phrase
