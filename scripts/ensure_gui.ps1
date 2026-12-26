@@ -14,23 +14,29 @@ if (-not $ProjectRoot) {
 $ProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot)
 $dependencyRoot = Join-Path $ProjectRoot ".dependencies"
 $configuredGuiRoot = $env:JARVIS_GUI_ROOT
-$siblingGuiRoot = Get-ChildItem `
-    -LiteralPath (Split-Path $ProjectRoot -Parent) `
-    -Directory `
-    -ErrorAction SilentlyContinue |
-    Where-Object {
-        (Test-Path -LiteralPath (Join-Path $_.FullName "package.json")) -and
-        (Test-Path -LiteralPath (Join-Path $_.FullName "src")) -and
-        (Select-String -LiteralPath (Join-Path $_.FullName "package.json") -Pattern '"dev"\s*:' -Quiet)
-    } |
-    Select-Object -First 1
+$siblingGuiRoot = Join-Path (Split-Path $ProjectRoot -Parent) "holo-listener-aid"
+if (-not (Test-Path -LiteralPath (Join-Path $siblingGuiRoot "package.json"))) {
+    $siblingGuiRoot = $null
+}
 $guiRoot = if ($configuredGuiRoot) {
     [System.IO.Path]::GetFullPath($configuredGuiRoot)
 } elseif ($siblingGuiRoot) {
-    $siblingGuiRoot.FullName
+    $siblingGuiRoot
 } else {
     Join-Path $dependencyRoot "gui"
 }
+function Save-GuiPath {
+    # start_jarvis.bat already knows the default folder, so record only a custom
+    # one. cmd.exe reads the file in the OEM code page.
+    $pathFile = Join-Path $ProjectRoot ".runtime\jarvis-paths.env"
+    if ($guiRoot -ne (Join-Path $dependencyRoot "gui")) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pathFile) | Out-Null
+        "JARVIS_GUI_ROOT=$guiRoot" | Set-Content -LiteralPath $pathFile -Encoding Oem
+    } elseif (Test-Path -LiteralPath $pathFile) {
+        Remove-Item -LiteralPath $pathFile
+    }
+}
+
 $repository = if ($env:JARVIS_GUI_REPOSITORY) {
     $env:JARVIS_GUI_REPOSITORY
 } else {
@@ -39,9 +45,7 @@ $repository = if ($env:JARVIS_GUI_REPOSITORY) {
 
 if (Test-Path -LiteralPath (Join-Path $guiRoot "package.json")) {
     Write-Host "[GUI] Existing GUI source found: $guiRoot"
-    $runtimeRoot = Join-Path $ProjectRoot ".runtime"
-    New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
-    "JARVIS_GUI_ROOT=$guiRoot" | Set-Content -LiteralPath (Join-Path $runtimeRoot "jarvis-paths.env") -Encoding ascii
+    Save-GuiPath
     exit 0
 }
 
@@ -52,6 +56,10 @@ if (Test-Path -LiteralPath $guiRoot) {
 }
 
 $git = Get-Command git.exe -ErrorAction SilentlyContinue
+if (-not $git) {
+    # Fall back to the private copy that setup.ps1 downloads.
+    $git = Get-Command (Join-Path $ProjectRoot ".runtime\git\cmd\git.exe") -ErrorAction SilentlyContinue
+}
 
 if ($git) {
     Write-Host "[GUI] Downloading GUI source from $repository"
@@ -97,6 +105,4 @@ if (-not (Test-Path -LiteralPath (Join-Path $guiRoot "package.json"))) {
 
 Write-Host "[GUI] GUI source is ready: $guiRoot"
 
-$runtimeRoot = Join-Path $ProjectRoot ".runtime"
-New-Item -ItemType Directory -Force -Path $runtimeRoot | Out-Null
-"JARVIS_GUI_ROOT=$guiRoot" | Set-Content -LiteralPath (Join-Path $runtimeRoot "jarvis-paths.env") -Encoding ascii
+Save-GuiPath

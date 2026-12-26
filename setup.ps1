@@ -9,20 +9,14 @@ $ProgressPreference = "SilentlyContinue"
 $AprilRoot = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
 $DependencyRoot = Join-Path $AprilRoot ".dependencies"
 $configuredGuiRoot = $env:JARVIS_GUI_ROOT
-$siblingGuiRoot = Get-ChildItem `
-    -LiteralPath (Split-Path $AprilRoot -Parent) `
-    -Directory `
-    -ErrorAction SilentlyContinue |
-    Where-Object {
-        (Test-Path -LiteralPath (Join-Path $_.FullName "package.json")) -and
-        (Test-Path -LiteralPath (Join-Path $_.FullName "src")) -and
-        (Select-String -LiteralPath (Join-Path $_.FullName "package.json") -Pattern '"dev"\s*:' -Quiet)
-    } |
-    Select-Object -First 1
+$siblingGuiRoot = Join-Path (Split-Path $AprilRoot -Parent) "holo-listener-aid"
+if (-not (Test-Path -LiteralPath (Join-Path $siblingGuiRoot "package.json"))) {
+    $siblingGuiRoot = $null
+}
 $GuiRoot = if ($configuredGuiRoot) {
     [System.IO.Path]::GetFullPath($configuredGuiRoot)
 } elseif ($siblingGuiRoot) {
-    $siblingGuiRoot.FullName
+    $siblingGuiRoot
 } else {
     Join-Path $DependencyRoot "gui"
 }
@@ -71,8 +65,11 @@ function Restore-AprilEnvironment {
 
 # Restore the caller's environment if setup terminates unexpectedly.
 trap {
+    Write-Host ""
+    Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Setup stopped at line $($_.InvocationInfo.ScriptLineNumber). It is safe to run setup.bat again."
     Restore-AprilEnvironment
-    throw
+    exit 1
 }
 
 Write-Host "`n[STORAGE] Preparing installation storage..." -ForegroundColor Cyan
@@ -131,6 +128,36 @@ function Step($Message) {
 function OK($Message)    { Write-Host "[OK] $Message" -ForegroundColor Green }
 function Warn($Message) { Write-Host "[WARNING] $Message" -ForegroundColor Yellow }
 
+function Receive-File {
+    # Download with Windows' built-in curl, resuming after dropped connections.
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [Parameter(Mandatory=$true)][string]$OutFile
+    )
+
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    $attempts = 5
+
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        & $curl --fail --location --progress-bar `
+            --connect-timeout 30 --speed-limit 1000 --speed-time 60 `
+            --continue-at - --output $OutFile $Url
+        $code = $LASTEXITCODE
+        if ($code -eq 0) { return }
+
+        # 22, 33 and 36: the server refused the request or the resume, so start over.
+        if ($code -in @(22, 33, 36) -and (Test-Path -LiteralPath $OutFile)) {
+            Remove-Item -LiteralPath $OutFile
+        }
+        if ($attempt -lt $attempts) {
+            Warn "Download interrupted (curl code $code). Retrying ($attempt of $($attempts - 1))..."
+            Start-Sleep -Seconds (3 * $attempt)
+        }
+    }
+
+    throw "Could not download $Url (curl code $code). Check the internet connection."
+}
+
 function Download-VerifiedFile {
     param(
         [Parameter(Mandatory=$true)][string]$Url,
@@ -172,7 +199,7 @@ function Download-VerifiedFile {
     Write-Host "[DOWNLOAD] $(Split-Path -Leaf $Destination)"
 
     try {
-        Invoke-WebRequest -Uri $Url -OutFile $partial -UseBasicParsing
+        Receive-File -Url $Url -OutFile $partial
 
         if (-not (Test-Path -LiteralPath $partial)) {
             throw "Download did not create a file."
@@ -216,6 +243,70 @@ function Download-VerifiedFile {
     }
 }
 
+function Install-PortableZip {
+    # Download a pinned archive and unpack it into the project-local .runtime
+    # folder. The destination only appears once extraction has fully succeeded.
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [Parameter(Mandatory=$true)][string]$ArchiveName,
+        [Parameter(Mandatory=$true)][string]$Sha256,
+        [Parameter(Mandatory=$true)][string]$Destination
+    )
+
+    $runtimeFolder = Split-Path -Parent $Destination
+    New-Item -ItemType Directory -Force -Path $runtimeFolder | Out-Null
+
+    if (Test-Path -LiteralPath $Destination) {
+        $brokenName = "$Destination.broken.$(Get-Date -Format 'yyyyMMddHHmmssfff')"
+        Warn "Incomplete runtime preserved as $brokenName"
+        Move-Item -LiteralPath $Destination -Destination $brokenName
+    }
+
+    $archive = Join-Path $DownloadRoot $ArchiveName
+    Download-VerifiedFile `
+        -Url $Url `
+        -Destination $archive `
+        -MinimumBytes 1MB `
+        -ExpectedSha256 $Sha256
+
+    $staging = "$Destination.staging.$(Get-Date -Format 'yyyyMMddHHmmssfff')"
+    Expand-Archive -LiteralPath $archive -DestinationPath $staging -ErrorAction Stop
+    Move-Item -LiteralPath $staging -Destination $Destination
+}
+
+function Install-SignedExe {
+    # Download an installer, confirm who signed it, run it and return its exit code.
+    param(
+        [Parameter(Mandatory=$true)][string]$Url,
+        [Parameter(Mandatory=$true)][string]$FileName,
+        [Parameter(Mandatory=$true)][long]$MinimumBytes,
+        [Parameter(Mandatory=$true)][string]$Signer,
+        [Parameter(Mandatory=$true)][string[]]$Arguments,
+        [switch]$Elevate
+    )
+
+    $stamp = Get-Date -Format "yyyyMMddHHmmssfff"
+    $installer = Join-Path $DownloadRoot "$stamp-$FileName"
+    Download-VerifiedFile -Url $Url -Destination $installer -MinimumBytes $MinimumBytes
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $installer
+    if ($signature.Status -ne "Valid" -or
+        $signature.SignerCertificate.Subject -notmatch [regex]::Escape($Signer)) {
+        throw "$FileName is not validly signed by $Signer. It was not run."
+    }
+
+    $options = @{
+        FilePath = $installer
+        ArgumentList = $Arguments
+        Wait = $true
+        PassThru = $true
+    }
+    if ($Elevate) { $options.Verb = "RunAs" }
+
+    $process = Start-Process @options
+    return $process.ExitCode
+}
+
 Clear-Host
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "                    APRIL SETUP" -ForegroundColor Cyan
@@ -247,92 +338,157 @@ foreach ($file in $required) {
     OK $file
 }
 
-Step "CHECKING PYTHON"
+Step "CHOOSING OPTIONAL FEATURES"
 
-$pythonExecutable = $null
+$RuntimeRoot = Join-Path $AprilRoot ".runtime"
+$ollamaModel = [string](Get-Content (Join-Path $AprilRoot "data\config.json") -Raw | ConvertFrom-Json).ollama.model
 
-$pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+function Find-Ollama {
+    $command = Get-Command ollama.exe -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
 
-if ($pyLauncher) {
+    $default = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"
+    if (Test-Path -LiteralPath $default) { return $default }
+    return $null
+}
+
+function Test-OllamaModel {
+    # Check the model files directly so Ollama does not have to be running.
+    $modelRoot = if ($env:OLLAMA_MODELS) { $env:OLLAMA_MODELS } else { Join-Path $env:USERPROFILE ".ollama\models" }
+    $name, $tag = $ollamaModel -split ":", 2
+    if (-not $tag) { $tag = "latest" }
+    return Test-Path -LiteralPath (Join-Path $modelRoot "manifests\registry.ollama.ai\library\$name\$tag")
+}
+
+$installOllama = $false
+if ((Find-Ollama) -and (Test-OllamaModel)) {
+    OK "Offline AI is already installed"
+} else {
+    Write-Host "Offline AI (Ollama with $ollamaModel) lets April answer without Groq or Gemini."
+    Write-Host "It is optional and downloads about 7 GB."
+    $installOllama = (Read-Host "Install offline AI? (Y/N)") -match "^(y|yes)$"
+}
+
+Step "CHECKING MICROSOFT VISUAL C++ RUNTIME"
+
+# The speech packages need this Microsoft runtime, which a new PC may not have.
+$vcKey = "HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+$vcRuntime = Get-ItemProperty -Path $vcKey -ErrorAction SilentlyContinue
+
+if ($vcRuntime -and $vcRuntime.Installed -eq 1 -and $vcRuntime.Minor -ge 40) {
+    OK "Visual C++ runtime found"
+} else {
+    Write-Host "Windows will ask for permission to install Microsoft's Visual C++ runtime."
     try {
-        $candidate = & $pyLauncher.Source -3.12 -c "import sys; print(sys.executable)" 2>$null
+        $vcExit = Install-SignedExe `
+            -Url "https://aka.ms/vs/17/release/vc_redist.x64.exe" `
+            -FileName "vc_redist.x64.exe" `
+            -MinimumBytes 10MB `
+            -Signer "Microsoft Corporation" `
+            -Arguments @("/install", "/quiet", "/norestart") `
+            -Elevate
 
-        if ($LASTEXITCODE -eq 0 -and $candidate) {
-            $pythonExecutable = ([string]($candidate | Select-Object -Last 1)).Trim()
+        # 1638: a newer version is present. 3010: installed, restart pending.
+        if ($vcExit -notin @(0, 1638, 3010)) {
+            throw "The Visual C++ installer exited with code $vcExit."
         }
+        if ($vcExit -eq 3010) { Warn "Restart Windows after setup to finish the Visual C++ install." }
+        OK "Visual C++ runtime installed"
     }
     catch {
-        $pythonExecutable = $null
+        Warn "$($_.Exception.Message)"
+        Warn "Continuing, but speech will not load without the Visual C++ runtime."
+    }
+}
+
+Step "PREPARING PYTHON"
+
+# April's pinned packages are tested on Python 3.12. An installed 3.12 is reused;
+# otherwise a private copy is placed in .runtime. Any other Python version on
+# this PC is left alone and is never used.
+function Test-Python312 {
+    param([string]$Path)
+
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $version = & $Path -c "import sys, venv, ensurepip; print(sys.version_info[0], sys.version_info[1], sys.maxsize > 2**32)" 2>$null
+        return ($LASTEXITCODE -eq 0 -and ([string]$version).Trim() -eq "3 12 True")
+    }
+    catch {
+        return $false
+    }
+}
+
+$privatePythonHome = Join-Path $RuntimeRoot "python-3.12.10"
+$privatePython = Join-Path $privatePythonHome "tools\python.exe"
+$pythonExecutable = $null
+
+if (Test-Python312 $privatePython) {
+    $pythonExecutable = $privatePython
+}
+
+if (-not $pythonExecutable) {
+    $pyLauncher = Get-Command py.exe -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        try {
+            $candidate = & $pyLauncher.Source -3.12 -c "import sys; print(sys.executable)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $candidate) {
+                $candidate = ([string]($candidate | Select-Object -Last 1)).Trim()
+                if (Test-Python312 $candidate) { $pythonExecutable = $candidate }
+            }
+        }
+        catch { }
     }
 }
 
 if (-not $pythonExecutable) {
-    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
-
-    if ($pythonCommand) {
-        try {
-            $candidate = & $pythonCommand.Source -c "import sys; print(sys.executable); print('%d.%d' % sys.version_info[:2])" 2>$null
-
-            if ($LASTEXITCODE -eq 0 -and $candidate) {
-                $candidateLines = @($candidate)
-
-                if ($candidateLines[-1].Trim() -eq "3.12") {
-                    $pythonExecutable = $candidateLines[0].Trim()
-                }
-            }
-        }
-        catch {
-            $pythonExecutable = $null
+    foreach ($command in @(Get-Command python.exe -All -ErrorAction SilentlyContinue)) {
+        if (Test-Python312 $command.Source) {
+            $pythonExecutable = $command.Source
+            break
         }
     }
 }
 
-if (-not $pythonExecutable -or -not (Test-Path $pythonExecutable)) {
-    throw "Python 3.12 was not found. Existing environments have not been changed."
+if (-not $pythonExecutable) {
+    Write-Host "[PYTHON] No usable Python 3.12 found. Downloading a private copy."
+    Install-PortableZip `
+        -Url "https://www.nuget.org/api/v2/package/python/3.12.10" `
+        -ArchiveName "python-3.12.10.zip" `
+        -Sha256 "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8" `
+        -Destination $privatePythonHome
+
+    if (-not (Test-Python312 $privatePython)) {
+        throw "The private Python 3.12 copy does not run: $privatePython"
+    }
+    $pythonExecutable = $privatePython
 }
 
-$pythonVersion = & $pythonExecutable --version 2>&1
-
-if ($LASTEXITCODE -ne 0 -or $pythonVersion -notmatch "Python 3\.12") {
-    throw "Selected Python is not a working Python 3.12 installation."
-}
-
-Write-Host "[PYTHON] $pythonVersion"
-Write-Host "[PYTHON] $pythonExecutable"
-
-OK "Compatible Python 3.12 installation found"
+OK "Using Python 3.12: $pythonExecutable"
 
 Step "VALIDATING PYTHON VIRTUAL ENVIRONMENT"
 
 $venv = Join-Path $AprilRoot ".venv"
 $venvPython = Join-Path $venv "Scripts\python.exe"
 
-if (Test-Path $venvPython) {
+if ((Test-Path -LiteralPath $venv) -and -not (Test-Python312 $venvPython)) {
+    # Typically copied from another PC or made with another Python version.
+    $oldVenv = "$venv.old.$(Get-Date -Format 'yyyyMMddHHmmss')"
+    Warn "The existing .venv does not work here. Preserving it as $oldVenv"
+    Move-Item -LiteralPath $venv -Destination $oldVenv
+}
 
-    $venvVersion = & $venvPython -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Existing .venv cannot run. It has been preserved."
-    }
-
-    if ($venvVersion.Trim() -ne "3.12") {
-        throw "Existing .venv uses Python $venvVersion instead of 3.12. It has been preserved."
-    }
-
-    OK "Existing compatible Python 3.12 .venv found - preserving it"
-
+if (Test-Path -LiteralPath $venvPython) {
+    OK "Existing Python 3.12 .venv found - reusing it"
 } else {
-
-    Step "CREATING PYTHON VIRTUAL ENVIRONMENT"
-
     & $pythonExecutable -m venv $venv
 
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $venvPython)) {
-        throw "Failed to create Python 3.12 .venv."
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Python312 $venvPython)) {
+        throw "Failed to create the Python 3.12 .venv."
     }
-
     OK "Python 3.12 .venv created"
 }
+
 function Get-AprilPythonMismatches {
     param(
         [string]$PythonPath,
@@ -494,26 +650,44 @@ finally {
     Pop-Location
 }
 
-Step "CHECKING OLLAMA"
+Step "CHECKING OFFLINE AI (OPTIONAL)"
 
-if (Get-Command ollama -ErrorAction SilentlyContinue) {
-    $ollamaVersion = ollama --version 2>&1
-    Write-Host "[OLLAMA] $ollamaVersion"
-    OK "Ollama found"
-
+if ($installOllama) {
     try {
-        $models = ollama list 2>&1 | Out-String
-        if ($models -match [regex]::Escape([string]$config.ollama.model)) {
-            OK "Configured model found: $($config.ollama.model)"
-        } else {
-            Warn "Configured model not detected: $($config.ollama.model)"
-            Warn "Install it with Ollama if you want the local fallback."
+        $ollama = Find-Ollama
+
+        if (-not $ollama) {
+            $ollamaExit = Install-SignedExe `
+                -Url "https://ollama.com/download/OllamaSetup.exe" `
+                -FileName "OllamaSetup.exe" `
+                -MinimumBytes 100MB `
+                -Signer "Ollama" `
+                -Arguments @("/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES")
+
+            if ($ollamaExit -ne 0) { throw "The Ollama installer exited with code $ollamaExit." }
+
+            $ollama = Find-Ollama
+            if (-not $ollama) { throw "Ollama was installed, but its command was not found." }
         }
-    } catch {
-        Warn "Ollama was found but its model list could not be queried."
+
+        # Ollama may need a moment to start before it accepts downloads.
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            & $ollama pull $ollamaModel
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 5
+        }
+        if ($LASTEXITCODE -ne 0) { throw "The offline model $ollamaModel could not be downloaded." }
+
+        OK "Offline AI ready: $ollamaModel"
     }
+    catch {
+        Warn "$($_.Exception.Message)"
+        Warn "Continuing without offline AI. Run setup again later to retry."
+    }
+} elseif ((Find-Ollama) -and (Test-OllamaModel)) {
+    OK "Offline AI ready: $ollamaModel"
 } else {
-    Warn "Ollama not found. Cloud providers can still be used."
+    Warn "Offline AI skipped. April needs a Groq or Gemini API key."
 }
 
 Step "CHECKING NODE.JS / NPM"
@@ -577,7 +751,9 @@ if (-not $nodeExecutable -or -not $npmExecutable) {
 
         $latestLts = $releases |
             Where-Object {
-                $_.lts -and $_.files -contains "win-x64-zip"
+                $_.lts -and $_.files -contains "win-x64-zip" -and
+                $_.version -match '^v(\d+)\.' -and
+                $supportedNodeMajors -contains [int]$Matches[1]
             } |
             Select-Object -First 1
 
@@ -737,43 +913,29 @@ New-Item -ItemType Directory -Force -Path $RuntimeRoot | Out-Null
 
 if (-not (Test-Path -LiteralPath $GuiRoot)) {
     $gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
+    $gitExecutable = if ($gitCommand) { $gitCommand.Source } else { $null }
 
-    if ($gitCommand) {
-        Write-Host "[GUI] Cloning $GuiRepository"
-        & $gitCommand.Source clone --depth 1 $GuiRepository $GuiRoot
+    if (-not $gitExecutable) {
+        # The GUI repository is private, so Git is needed for its GitHub sign-in.
+        $gitHome = Join-Path $RuntimeRoot "git"
+        $gitExecutable = Join-Path $gitHome "cmd\git.exe"
 
-        if ($LASTEXITCODE -ne 0) {
-            throw "GUI source clone failed: $GuiRepository"
+        if (-not (Test-Path -LiteralPath $gitExecutable)) {
+            Write-Host "[GIT] Git was not found. Downloading a private copy."
+            Install-PortableZip `
+                -Url "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip" `
+                -ArchiveName "MinGit-2.56.1.2-64-bit.zip" `
+                -Sha256 "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28" `
+                -Destination $gitHome
         }
     }
-    else {
-        $guiArchive = Join-Path $DownloadRoot "gui-source.zip"
-        $guiArchiveUrl = $GuiRepository.TrimEnd('/')
 
-        if ($guiArchiveUrl.EndsWith('.git')) {
-            $guiArchiveUrl = $guiArchiveUrl.Substring(0, $guiArchiveUrl.Length - 4)
-        }
+    Write-Host "[GUI] Cloning $GuiRepository"
+    Write-Host "[GUI] If a GitHub sign-in window opens, use an account with access to it."
+    & $gitExecutable clone --depth 1 $GuiRepository $GuiRoot
 
-        $guiArchiveUrl = "$guiArchiveUrl/archive/refs/heads/main.zip"
-
-        Download-VerifiedFile `
-            -Url $guiArchiveUrl `
-            -Destination $guiArchive `
-            -MinimumBytes 1000
-
-        $guiStaging = Join-Path $DownloadRoot "gui-source-extracted"
-        if (Test-Path -LiteralPath $guiStaging) {
-            throw "GUI staging directory already exists: $guiStaging"
-        }
-
-        Expand-Archive -LiteralPath $guiArchive -DestinationPath $guiStaging
-        $guiExtracted = Get-ChildItem -LiteralPath $guiStaging -Directory | Select-Object -First 1
-
-        if (-not $guiExtracted) {
-            throw "GUI archive did not contain a source directory."
-        }
-
-        Move-Item -LiteralPath $guiExtracted.FullName -Destination $GuiRoot
+    if ($LASTEXITCODE -ne 0) {
+        throw "GUI download failed. Check that your GitHub account can access $GuiRepository"
     }
 }
 
@@ -796,12 +958,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
 }
 OK "GUI source and lockfile found at $GuiRoot"
 
+# start_jarvis.bat finds the default GUI and Node folders by itself, so only a
+# custom GUI location is recorded. cmd.exe reads the file in the OEM code page.
 $runtimePathFile = Join-Path $RuntimeRoot "jarvis-paths.env"
-"JARVIS_GUI_ROOT=$GuiRoot" | Set-Content -LiteralPath $runtimePathFile -Encoding ascii
-if ($nodeHome) {
-    "JARVIS_NODE_HOME=$nodeHome" | Add-Content -LiteralPath $runtimePathFile -Encoding ascii
-} else {
-    "JARVIS_NODE_HOME=" | Add-Content -LiteralPath $runtimePathFile -Encoding ascii
+if ($GuiRoot -ne (Join-Path $DependencyRoot "gui")) {
+    "JARVIS_GUI_ROOT=$GuiRoot" | Set-Content -LiteralPath $runtimePathFile -Encoding Oem
+} elseif (Test-Path -LiteralPath $runtimePathFile) {
+    Remove-Item -LiteralPath $runtimePathFile
 }
 OK "Portable runtime paths recorded"
 
@@ -1039,6 +1202,22 @@ finally {
 }
 Step "TESTING BACKEND"
 
+# Download the Gmail and Spotify connectors now. The backend only waits 30 seconds
+# for them, which is too short for a first download. They must be in the normal npm
+# cache, because that is where start_jarvis.bat looks.
+if ($null -eq $script:AprilOriginalEnvironment["npm_config_cache"]) {
+    Remove-Item Env:npm_config_cache -ErrorAction SilentlyContinue
+} else {
+    $env:npm_config_cache = $script:AprilOriginalEnvironment["npm_config_cache"]
+}
+foreach ($connector in @("@jddoesdev/spotify-mcp-server@1.0.6", "@gongrzhe/server-gmail-autoauth-mcp")) {
+    Write-Host "[CONNECTOR] $connector"
+    & $npmExecutable exec --yes "--package=$connector" -- node --version | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Warn "Could not download $connector. April will try again when it starts."
+    }
+}
+
 Push-Location $AprilRoot
 try {
     & $venvPython -c "import api.server; print('April backend import: OK')"
@@ -1080,11 +1259,43 @@ if ($HermesReady) {
     Warn "Hermes Agent is not installed (optional)"
 }
 Write-Host ""
-Write-Host "NEXT:"
-Write-Host "1. Edit .env and add your own API keys."
-Write-Host "2. Ensure Ollama and its configured model are installed if needed."
-Write-Host "3. Run start_jarvis.bat."
-Write-Host "4. The background wake listener starts automatically at Windows logon."
+Step "FINISHING UP"
+
+$launcher = Join-Path $AprilRoot "start_jarvis.bat"
+try {
+    $shortcutPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "JARVIS.lnk"
+    if (Test-Path -LiteralPath $shortcutPath) {
+        OK "Desktop shortcut already exists - leaving it unchanged"
+    } else {
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+        $shortcut.TargetPath = $launcher
+        $shortcut.WorkingDirectory = $AprilRoot
+        $shortcut.Save()
+        OK "Desktop shortcut created: JARVIS"
+    }
+}
+catch {
+    Warn "Could not create a desktop shortcut. Start April with $launcher"
+}
+
+$envText = Get-Content -LiteralPath $envFile -Raw
+$hasCloudKey = $envText -match '(?m)^(GROQ_API_KEY\w*|GEMINI_API_KEY)=(?!your_)\S+'
+
+if ($hasCloudKey) {
+    OK "API key found in .env"
+} else {
+    if ((Find-Ollama) -and (Test-OllamaModel)) {
+        Write-Host "April can answer offline. Add a Groq or Gemini key to .env for faster replies."
+    } else {
+        Warn "April cannot answer until you add a Groq or Gemini key to .env."
+    }
+    if ((Read-Host "Open .env in Notepad now? (Y/N)") -match "^(y|yes)$") {
+        Start-Process notepad.exe -ArgumentList ('"{0}"' -f $envFile)
+    }
+}
+
+Write-Host ""
+Write-Host "To start April, double-click JARVIS on the desktop or run start_jarvis.bat."
 Write-Host ""
 Write-Host "APRIL IS READY." -ForegroundColor Green
 Restore-AprilEnvironment

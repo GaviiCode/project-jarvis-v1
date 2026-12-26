@@ -1,0 +1,5 @@
+# Windows batch files need CRLF line endings.
+*.bat text eol=crlf
+
+# Stored exactly as is, so it also works when downloaded straight from GitHub.
+Install-JARVIS.bat -text

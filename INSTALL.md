@@ -1,16 +1,42 @@
 Project JARVIS - Installation Guide
 
+Quick install
+
+You need one file: `Install-JARVIS.bat`.
+
+1. Put it in the folder where JARVIS should live, for example `D:\Apps`. Avoid
+   folders that sync with OneDrive.
+2. Double-click it. It creates a `JARVIS` folder next to itself.
+3. Sign in to GitHub when the browser opens, then answer the setup questions.
+4. Add a Groq or Gemini API key to `.env` when setup offers to open it.
+5. Double-click JARVIS on the desktop.
+
+Run the same file again to update or repair that folder.
+
+Inviting someone
+
+Both repositories are private, so invite their GitHub account to each one, under
+Settings > Collaborators: `project-jarvis-v1` and `holo-listener-aid`. They must
+accept both invitations before installing.
+
+If Windows shows a warning
+
+Windows may warn about any file downloaded from the internet that is not signed by
+a registered publisher. The installer is plain text, so you can open it in Notepad
+to check it first. Only run a copy that came from you or this repository. Copying
+it by USB drive usually avoids the warning.
+
 Requirements
 
-Install before setup:
+64-bit Windows 10/11 (Intel or AMD), an internet connection and at least 13 GB of
+free space.
 
-Windows 10/11
+Nothing needs to be installed first. Setup downloads what is missing:
 
-Python 3.12.x
-
-Node.js LTS
-
-Ollama (only if the local provider is required)
+- Python 3.12, Node.js and Git: private copies in `.runtime`. Other versions
+  already on the PC are left alone.
+- Microsoft Visual C++ runtime: Windows asks for permission to install it.
+- Ollama and its offline model: optional, about 7 GB. Setup asks first.
 
 Do not distribute .venv or your real .env.
 
@@ -18,21 +44,19 @@ Folder layout
 
 The setup script automatically downloads the GUI source into the project’s
 `.dependencies` directory. No sibling folder or manually placed GUI is required.
-If a valid GUI checkout already exists beside the backend, setup detects and
-uses it automatically; it does not move or delete that folder.
+If a `holo-listener-aid` folder already exists beside the backend, setup uses it
+and does not move or delete it.
 
 The backend and GUI repositories are private. The GitHub account signed in to Git
-on the new PC needs access to both, so install Git before running setup.
+on the new PC needs access to both. Setup opens a GitHub sign-in when needed.
 
 To use a different GUI repository, set `JARVIS_GUI_REPOSITORY` before running
 setup. The default is the official `GaviiCode/holo-listener-aid` repository.
 
-Installation
+Installing from an existing project folder
 
-Open PowerShell in project-jarvis-main:
-
-Set-ExecutionPolicy -Scope Process Bypass
-.\setup.ps1
+Double-click `setup.bat` in project-jarvis-main and follow the prompts. It is safe
+to run again if something fails.
 
 The setup script creates .venv, downloads the GUI dependency when needed, installs requirements.txt, tries to install the optional Hermes Agent and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes` (setup continues with a warning if this fails), validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
 
