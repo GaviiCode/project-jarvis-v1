@@ -55,6 +55,7 @@ from config.gmail_accounts import (
 from automation.gmail_auth import start_gmail_auth
 from memory.conversation import ConversationMemory
 from automation.reminders import ReminderScheduler
+from security.commands import handle_security_action, is_security_action
 from config.settings import get_humor_level, set_humor_level
 
 
@@ -4251,11 +4252,15 @@ class VoiceAssistant:
         # Listen during model/tool work too, not only after playback starts.
         self._start_interrupt_listener()
 
+        self._private_turn = False
+
         try:
             result = self._process_internal(
                 message
             )
-            if result:
+            # Security targets and results stay out of the history, because the
+            # history is sent to the AI provider.
+            if result and not self._private_turn:
                 self.conversation_memory.add_user_message(message)
                 self.conversation_memory.add_assistant_message(result)
             return result
@@ -4333,7 +4338,10 @@ class VoiceAssistant:
             if not isinstance(arguments, dict):
                 arguments = {}
 
-            if action == "switch_gmail_account":
+            if is_security_action(action):
+                self._private_turn = True
+                response = handle_security_action(action, arguments)
+            elif action == "switch_gmail_account":
                 response = self.switch_gmail_account(
                     str(arguments.get("account", ""))
                 )

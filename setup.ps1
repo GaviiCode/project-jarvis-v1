@@ -281,7 +281,7 @@ function Install-SignedExe {
         [Parameter(Mandatory=$true)][string]$FileName,
         [Parameter(Mandatory=$true)][long]$MinimumBytes,
         [Parameter(Mandatory=$true)][string]$Signer,
-        [Parameter(Mandatory=$true)][string[]]$Arguments,
+        [string[]]$Arguments,
         [switch]$Elevate
     )
 
@@ -297,10 +297,10 @@ function Install-SignedExe {
 
     $options = @{
         FilePath = $installer
-        ArgumentList = $Arguments
         Wait = $true
         PassThru = $true
     }
+    if ($Arguments) { $options.ArgumentList = $Arguments }
     if ($Elevate) { $options.Verb = "RunAs" }
 
     $process = Start-Process @options
@@ -367,6 +367,44 @@ if ((Find-Ollama) -and (Test-OllamaModel)) {
     Write-Host "Offline AI (Ollama with $ollamaModel) lets April answer without Groq or Gemini."
     Write-Host "It is optional and downloads about 7 GB."
     $installOllama = (Read-Host "Install offline AI? (Y/N)") -match "^(y|yes)$"
+}
+
+function Find-Nmap {
+    $command = Get-Command nmap.exe -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+
+    foreach ($folder in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if ($folder -and (Test-Path -LiteralPath (Join-Path $folder "Nmap\nmap.exe"))) {
+            return Join-Path $folder "Nmap\nmap.exe"
+        }
+    }
+    return $null
+}
+
+Write-Host ""
+if (Find-Nmap) {
+    OK "Nmap is already installed"
+} else {
+    Write-Host "Nmap makes April's security checks more thorough. It is optional (about 40 MB)."
+    if ((Read-Host "Install Nmap? (Y/N)") -match "^(y|yes)$") {
+        # The free edition's network driver cannot be installed silently, so the
+        # user clicks through Nmap's own installer.
+        Write-Host "Follow the Nmap installer when it opens. The default choices are fine."
+        try {
+            $null = Install-SignedExe `
+                -Url "https://nmap.org/dist/nmap-7.993-setup.exe" `
+                -FileName "nmap-setup.exe" `
+                -MinimumBytes 20MB `
+                -Signer "Nmap Software LLC" `
+                -Elevate
+            if (-not (Find-Nmap)) { throw "Nmap was not installed." }
+            OK "Nmap installed"
+        }
+        catch {
+            Warn "$($_.Exception.Message)"
+            Warn "Continuing with April's built-in checks. Run setup again to retry."
+        }
+    }
 }
 
 Step "CHECKING MICROSOFT VISUAL C++ RUNTIME"

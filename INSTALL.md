@@ -107,6 +107,39 @@ Examples:
 
 `Switch my Gmail account to personal`
 
+Security checks
+
+JARVIS can look for weaknesses on this PC, your home network, practice labs, your
+websites and client systems you have written permission to test. It finds and
+explains problems. It never attacks, guesses passwords or exploits anything.
+
+Add targets in the GUI's Security panel. Each gets a permanent number to use by
+voice. Targets can't be added by voice.
+
+`Check my PC`
+
+`Show my targets`
+
+`Scan my network`
+
+`Scan target 2`
+
+`Scan status` or `Stop the scan`
+
+`Explain finding 3`
+
+`Make a report for target 2`
+
+Only scan what you own or have permission to test. Client systems also need a
+permission reference and dates, and JARVIS asks before each scan. Your home network
+is recognized by its router, so other networks are refused.
+
+Setup offers to install Nmap for more thorough scans. Without it, JARVIS checks
+common ports only.
+
+Targets, results, reports and an activity log stay in `%APPDATA%\JARVIS\security`.
+They are not sent to Groq or Gemini.
+
 Reminders
 
 Examples:

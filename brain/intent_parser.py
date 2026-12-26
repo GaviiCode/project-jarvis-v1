@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from brain.models import Intent
 from automation.reminders import parse_due_time
+from security.commands import parse_command as parse_security_command
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -95,6 +96,14 @@ class IntentParser:
             )
 
         text = self._normalize(original)
+
+        # ----------------------------------------------------
+        # Security checks
+        # ----------------------------------------------------
+
+        intent = self._parse_security(text)
+        if intent:
+            return intent
 
         # ----------------------------------------------------
         # Provider
@@ -1340,6 +1349,13 @@ class IntentParser:
     # ========================================================
     # REMINDERS
     # ========================================================
+
+    @staticmethod
+    def _parse_security(text: str):
+        command = parse_security_command(text)
+        if command is None:
+            return None
+        return Intent(intent="local_action", entities=command, confidence=0.99)
 
     def _parse_reminder(self, original: str, text: str):
         if not re.search(r"\bremind(?:ers?)?\b", text):

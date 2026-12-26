@@ -13,6 +13,7 @@ from core.logger import Logger
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
 from automation.browser import open_default_browser
 from automation.app_launcher import launch_application
+from security.commands import handle_security_action, is_security_action
 from config.gmail_accounts import (
     account_names,
     active_account,
@@ -2044,6 +2045,11 @@ class JarvisEngine:
             arguments = entities.get("arguments", {})
             if not isinstance(arguments, dict):
                 arguments = {}
+
+            if is_security_action(action):
+                response = handle_security_action(action, arguments)
+                self._print_response(response)
+                return response
 
             if action == "list_gmail_accounts":
                 response = (

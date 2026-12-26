@@ -14,6 +14,12 @@ from voice.voice_assistant import VoiceAssistant
 from voice.wake_word import WakeWordDetector
 from automation.browser import open_default_browser
 from automation.app_launcher import launch_application
+from api.security_routes import router as security_router
+from security.commands import (
+    handle_security_action,
+    is_private_command,
+    is_security_action,
+)
 from config.gmail_accounts import account_names, active_account, switch_account
 from memory.conversation import ConversationMemory
 
@@ -51,6 +57,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(security_router)
 
 
 # ============================================================
@@ -392,6 +399,11 @@ def handle_text_local_command(message: str) -> str | None:
         entities = getattr(intent, "entities", {})
         if intent.intent != "local_action" or not isinstance(entities, dict):
             return None
+
+        if is_security_action(entities.get("action")):
+            return handle_security_action(
+                entities["action"], entities.get("arguments")
+            )
 
         if entities.get("action") != "launch_application":
             if entities.get("action") == "list_groq_keys":
@@ -751,10 +763,15 @@ def chat(request: ChatRequest):
             detail="Message cannot be empty.",
         )
 
+    # Checked first: a "yes" is only recognized while a question is waiting.
+    private = is_private_command(message)
     local_response = handle_text_local_command(message)
     if local_response is not None:
-        text_conversation.add_user_message(message)
-        text_conversation.add_assistant_message(local_response)
+        # Security targets and results stay out of the history, because the
+        # history is sent to the AI provider.
+        if not private:
+            text_conversation.add_user_message(message)
+            text_conversation.add_assistant_message(local_response)
         return StreamingResponse(
             iter([local_response]),
             media_type="text/plain; charset=utf-8",
