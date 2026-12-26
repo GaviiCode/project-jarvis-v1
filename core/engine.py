@@ -16,6 +16,7 @@ from automation.web_commands import (
     is_web_action,
     open_app_or_site,
 )
+from control.commands import handle_pc_action, is_pc_action
 from security.commands import handle_security_action, is_security_action
 from config.gmail_accounts import (
     account_names,
@@ -2051,6 +2052,11 @@ class JarvisEngine:
 
             if is_security_action(action):
                 response = handle_security_action(action, arguments)
+                self._print_response(response)
+                return response
+
+            if is_pc_action(action):
+                response = handle_pc_action(action, arguments)
                 self._print_response(response)
                 return response
 

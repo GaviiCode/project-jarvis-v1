@@ -101,6 +101,28 @@ types into password or card boxes.
 
 `Click sign in`, `Scroll down`, `Go back` or `Close the browser`
 
+Seeing and controlling the PC
+
+This is off until you say or type "enable PC control". It needs `GEMINI_API_KEY`.
+
+- See: "what's on my screen", "read this error".
+- One action: "click Save", "type hello", "scroll down", "press ctrl s".
+- A task: "on my PC, open Notepad and write a shopping list".
+- Stop: say "stop", press Ctrl+Alt+Q, or move the mouse.
+
+JARVIS asks before sending, deleting, installing, closing and similar steps. It
+won't enter passwords or card details, complete payments, or type into terminals.
+
+During a task, pictures of the screen go to Google Gemini. On the free plan Google
+may use them to improve its products. Password managers and banking windows are
+blacked out by their titles, so close anything else private first. To hide more
+windows, add words from their titles to `data/config.json`:
+`"control": {"private_windows": ["payroll"]}`. The models can be changed there too:
+`"vision": {"models": ["gemini-3.8-flash", "gemini-3.5-flash-lite"]}`.
+
+Apps running as administrator can't be controlled. `data/pc_control.log` lists what
+was done, without pictures or typed text.
+
 Spotify credentials
 
 Hermes connections

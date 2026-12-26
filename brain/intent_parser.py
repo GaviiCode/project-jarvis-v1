@@ -14,6 +14,8 @@ from automation.web_phrases import (
     split_target,
     tidy,
 )
+from control.agent import agent as pc_agent
+from control.commands import parse_command as parse_pc_command
 from security.commands import parse_command as parse_security_command
 from dataclasses import dataclass
 from datetime import datetime
@@ -122,6 +124,24 @@ class IntentParser:
         intent = self._parse_security(text)
         if intent:
             return intent
+
+        # ----------------------------------------------------
+        # Seeing and controlling the whole PC
+        #
+        # Plain "click", "type" and "scroll" go to the JARVIS
+        # browser while it is in use.
+        # ----------------------------------------------------
+
+        command = parse_pc_command(
+            original,
+            browser_active=browser_controller.is_open()
+            and browser_controller.used_recently(),
+        )
+        if command:
+            return Intent(intent="local_action", entities=command, confidence=0.99)
+        # Anything else drops an unanswered PC question, so a later "yes"
+        # can't start it.
+        pc_agent.forget_question()
 
         # ----------------------------------------------------
         # Controlling the open browser page

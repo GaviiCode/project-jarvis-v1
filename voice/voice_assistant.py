@@ -61,6 +61,8 @@ from automation.web_commands import (
     shows_page_text,
 )
 from automation.web_commands import shutdown as shutdown_browser
+from control.agent import agent as pc_agent
+from control.commands import handle_pc_action, is_pc_action
 from security.commands import handle_security_action, is_security_action
 from config.settings import get_humor_level, set_humor_level
 
@@ -4323,6 +4325,7 @@ class VoiceAssistant:
         if InterruptionParser.is_interruption(message):
             self.interrupt_event.set()
             self.response_cancelled.set()
+            pc_agent.stop()
             self._handle_interruption()
             return None
 
@@ -4424,6 +4427,12 @@ class VoiceAssistant:
             if is_security_action(action):
                 self._private_turn = True
                 response = handle_security_action(action, arguments)
+            elif is_pc_action(action):
+                # What was on the screen stays out of the AI's chat history.
+                self._private_turn = True
+                response = handle_pc_action(
+                    action, arguments, self.interrupt_event.is_set
+                )
             elif action == "switch_gmail_account":
                 response = self.switch_gmail_account(
                     str(arguments.get("account", ""))

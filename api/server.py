@@ -2,7 +2,7 @@ import threading
 import time
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -22,6 +22,7 @@ from automation.web_commands import (
 )
 from automation.web_commands import shutdown as shutdown_browser
 from api.security_routes import router as security_router
+from control.commands import handle_pc_action, is_pc_action
 from security.commands import (
     handle_security_action,
     is_private_command,
@@ -52,14 +53,16 @@ app = FastAPI(
 # CORS
 # ============================================================
 
+GUI_ORIGINS = [
+    "http://localhost:8080",
+    "http://localhost:8081",
+    "http://127.0.0.1:8080",
+    "http://127.0.0.1:8081",
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:8080",
-        "http://localhost:8081",
-        "http://127.0.0.1:8080",
-        "http://127.0.0.1:8081",
-    ],
+    allow_origins=GUI_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -380,7 +383,7 @@ def get_text_chat_memory_context(message: str):
 
 
 class PageReply(str):
-    """A reply that quotes a web page and must stay out of the AI's history."""
+    """A reply that quotes a page or the screen and must stay out of the AI's history."""
 
 
 def handle_text_web_command(message: str) -> str | None:
@@ -433,7 +436,15 @@ def handle_text_web_command(message: str) -> str | None:
         return f"I could not complete that web request: {error}"
 
 
-def handle_text_local_command(message: str) -> str | None:
+def is_local_gui(request: Request) -> bool:
+    """False for other websites and other computers, which must not control the PC."""
+
+    host = request.headers.get("host", "").rsplit(":", 1)[0].lower()
+    origin = request.headers.get("origin")
+    return host in ("127.0.0.1", "localhost") and (origin is None or origin in GUI_ORIGINS)
+
+
+def handle_text_local_command(message: str, local: bool = False) -> str | None:
     """Execute explicit local application intents from GUI text chat."""
 
     try:
@@ -450,6 +461,13 @@ def handle_text_local_command(message: str) -> str | None:
         if is_security_action(entities.get("action")):
             return handle_security_action(
                 entities["action"], entities.get("arguments")
+            )
+
+        if is_pc_action(entities.get("action")):
+            if not local:
+                return PageReply("Only the JARVIS app on this PC can do that.")
+            return PageReply(
+                handle_pc_action(entities["action"], entities.get("arguments"))
             )
 
         if entities.get("action") != "launch_application":
@@ -802,7 +820,7 @@ def enable_auto_mode():
 # ============================================================
 
 @app.post("/chat")
-def chat(request: ChatRequest):
+def chat(request: ChatRequest, http_request: Request):
 
     message = request.message.strip()
 
@@ -815,11 +833,13 @@ def chat(request: ChatRequest):
 
     # Checked first: a "yes" is only recognized while a question is waiting.
     private = is_private_command(message)
-    local_response = handle_text_local_command(message)
+    local_response = handle_text_local_command(
+        message, local=is_local_gui(http_request)
+    )
     if local_response is not None:
         # Security targets and results stay out of the history, because the
         # history is sent to the AI provider.
-        if not private:
+        if not private and not isinstance(local_response, PageReply):
             text_conversation.add_user_message(message)
             text_conversation.add_assistant_message(local_response)
         return StreamingResponse(
@@ -1520,7 +1540,16 @@ def wake_jarvis(message):
 @app.post("/voice/process")
 def voice_process(
     request: VoiceProcessRequest,
+    http_request: Request,
 ):
+
+    # A spoken-style message can also control the PC.
+    if not is_local_gui(http_request):
+
+        raise HTTPException(
+            status_code=403,
+            detail="Only the local JARVIS app can do this.",
+        )
 
     if not voice_available:
 
