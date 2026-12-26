@@ -1156,6 +1156,73 @@ function Test-AprilGuiDependencies {
     return $true
 }
 
+function Invoke-NpmDownload {
+    # Run npm and restart it if it stalls, because a stuck download can otherwise
+    # hang forever. Unpacking on a slow hard disk can take very long, so npm is only
+    # stopped when it has read and written almost nothing for a while. Finished
+    # downloads stay in npm's cache. Returns $true when npm succeeds.
+    param(
+        [Parameter(Mandatory=$true)][string[]]$Arguments,
+        [double]$StallMinutes = 4,
+        [double]$LimitMinutes = 90,
+        [int]$Attempts = 3
+    )
+
+    # Start node directly: cmd.exe mishandles some folder names when it runs npm.cmd.
+    $npmScript = Join-Path (Split-Path -Parent $npmExecutable) "node_modules\npm\bin\npm-cli.js"
+    $program = $npmExecutable
+    $allArguments = $Arguments
+    if (Test-Path -LiteralPath $npmScript) {
+        $program = $nodeExecutable
+        $allArguments = @(('"{0}"' -f $npmScript)) + $Arguments
+    }
+
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        $process = Start-Process -FilePath $program -ArgumentList $allArguments `
+            -WorkingDirectory (Get-Location).ProviderPath -NoNewWindow -PassThru
+        $null = $process.Handle  # Keeps the exit code readable after npm ends.
+
+        $reason = $null
+        $total = [Diagnostics.Stopwatch]::StartNew()
+        $quiet = [Diagnostics.Stopwatch]::StartNew()
+        $lastTransfer = 0
+        while (-not $process.WaitForExit(5000)) {
+            $activity = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)" -ErrorAction SilentlyContinue
+            if ($activity) {
+                $transfer = $activity.ReadTransferCount + $activity.WriteTransferCount + $activity.OtherTransferCount
+                if ($transfer - $lastTransfer -gt 256KB) {
+                    $lastTransfer = $transfer
+                    $quiet.Restart()
+                }
+            }
+            if ($quiet.Elapsed.TotalMinutes -ge $StallMinutes) {
+                $reason = "npm stopped making progress"
+            } elseif ($total.Elapsed.TotalMinutes -ge $LimitMinutes) {
+                $reason = "npm took longer than $LimitMinutes minutes"
+            }
+            if ($reason) {
+                & (Join-Path $env:SystemRoot "System32\taskkill.exe") /PID $process.Id /T /F | Out-Null
+                break
+            }
+        }
+
+        $process.WaitForExit()
+        if (-not $reason) {
+            if ($process.ExitCode -eq 0) { return $true }
+            $reason = "npm failed (code $($process.ExitCode))"
+        }
+
+        if ($attempt -lt $Attempts) {
+            Warn "$reason. Retrying ($attempt of $($Attempts - 1))..." | Out-Host
+            Start-Sleep -Seconds 3
+        } else {
+            Warn "$reason." | Out-Host
+        }
+    }
+
+    return $false
+}
+
 Step "CHECKING GUI DEPENDENCIES"
 
 if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json") -PathType Leaf)) {
@@ -1172,10 +1239,10 @@ try {
     } else {
         Warn "GUI dependency validation failed. Repairing from package-lock.json."
 
-        & $npmExecutable ci --no-audit --no-fund
+        Write-Host "[GUI] Downloading GUI packages. This can take several minutes."
 
-        if ($LASTEXITCODE -ne 0) {
-            throw "npm ci failed. Check network connectivity, disk space and npm output."
+        if (-not (Invoke-NpmDownload -Arguments @("ci", "--no-audit", "--no-fund"))) {
+            throw "The GUI packages could not be installed. Check the internet connection and disk space, then run setup again to continue."
         }
 
         $guiDependenciesHealthy = Test-AprilGuiDependencies -ProjectRoot $GuiRoot -NpmPath $npmExecutable
@@ -1212,8 +1279,7 @@ if ($null -eq $script:AprilOriginalEnvironment["npm_config_cache"]) {
 }
 foreach ($connector in @("@jddoesdev/spotify-mcp-server@1.0.6", "@gongrzhe/server-gmail-autoauth-mcp")) {
     Write-Host "[CONNECTOR] $connector"
-    & $npmExecutable exec --yes "--package=$connector" -- node --version | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    if (-not (Invoke-NpmDownload -Arguments @("exec", "--yes", "--package=$connector", "--", "node", "--version") -Attempts 2)) {
         Warn "Could not download $connector. April will try again when it starts."
     }
 }
