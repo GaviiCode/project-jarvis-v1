@@ -10,10 +10,10 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from ddgs import DDGS
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 
-mcp = FastMCP("JARVIS Web")
+mcp = MCPServer("JARVIS Web")
 
 
 USER_AGENT = (

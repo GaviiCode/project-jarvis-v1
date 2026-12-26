@@ -782,7 +782,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package.json"))) {
 }
 if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
     Write-Host "[GUI] package-lock.json is missing; generating it from package.json"
-    & $npmExecutable install --package-lock-only --ignore-scripts --no-audit --no-fund
+    Push-Location $GuiRoot
+    try {
+        & $npmExecutable install --package-lock-only --ignore-scripts --no-audit --no-fund
+    }
+    finally {
+        Pop-Location
+    }
 
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
         throw "Could not generate package-lock.json for the GUI at $GuiRoot"
@@ -799,52 +805,76 @@ if ($nodeHome) {
 }
 OK "Portable runtime paths recorded"
 
-Step "INSTALLING HERMES AGENT"
+Step "INSTALLING HERMES AGENT (OPTIONAL)"
 
+# Hermes is an optional add-on. April runs without it, so a failure here is
+# reported as a warning and never stops the rest of setup.
 $HermesHome = Join-Path $AprilRoot ".hermes"
 $HermesInstallDir = Join-Path $AprilRoot ".hermes-agent"
-$HermesInstaller = Join-Path $DownloadRoot "hermes-install.ps1"
+$HermesReady = $false
+$originalHermesHome = $env:HERMES_HOME
 
-Download-VerifiedFile `
-    -Url "https://hermesagent.com/install.ps1" `
-    -Destination $HermesInstaller `
-    -MinimumBytes 1000
+try {
+    # Always fetch the current installer instead of reusing an old download.
+    $hermesStamp = Get-Date -Format "yyyyMMddHHmmssfff"
+    $HermesInstaller = Join-Path $DownloadRoot "hermes-install-$hermesStamp.ps1"
 
-$hermesInstallerText = Get-Content -LiteralPath $HermesInstaller -Raw
-$hermesInstallerCommand = [scriptblock]::Create($hermesInstallerText)
-& $hermesInstallerCommand `
-    -NonInteractive `
-    -Channel stable `
-    -HermesHome $HermesHome `
-    -InstallDir $HermesInstallDir
+    Download-VerifiedFile `
+        -Url "https://hermes-agent.nousresearch.com/install.ps1" `
+        -Destination $HermesInstaller `
+        -MinimumBytes 1000
 
-if ($LASTEXITCODE -ne 0) {
-    throw "Hermes Agent installation failed."
+    # Run in a child process so the installer cannot exit or alter this script.
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $HermesInstaller `
+        -NonInteractive `
+        -Channel stable `
+        -HermesHome $HermesHome `
+        -InstallDir $HermesInstallDir
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Hermes installer exited with code $LASTEXITCODE."
+    }
+
+    $hermesExecutable = @(
+        (Join-Path $HermesHome "bin\hermes.exe"),
+        (Join-Path $HermesHome "bin\hermes.cmd")
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+
+    if (-not $hermesExecutable) {
+        throw "Hermes was installed, but its command was not found in $HermesHome\bin."
+    }
+
+    $HermesReady = $true
+    OK "Hermes Agent installed: $hermesExecutable"
+
+    # Keep the plugin in the project-local Hermes home.
+    $env:HERMES_HOME = $HermesHome
+
+    & $hermesExecutable plugins install spotify
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Hermes Spotify plugin could not be installed."
+    }
+
+    & $hermesExecutable tools enable spotify
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Hermes Spotify tools could not be enabled."
+    }
+
+    OK "Hermes Spotify plugin installed and enabled"
+}
+catch {
+    Warn "$($_.Exception.Message)"
+    Warn "Continuing without it. Run setup.ps1 again later to retry."
+}
+finally {
+    if ($null -eq $originalHermesHome) {
+        Remove-Item Env:HERMES_HOME -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:HERMES_HOME = $originalHermesHome
+    }
 }
 
-$hermesCandidates = @(
-    (Join-Path $HermesHome "bin\hermes.exe"),
-    (Join-Path $HermesHome "bin\hermes.cmd"),
-    (Join-Path $HermesHome "bin\hermes")
-)
-$hermesExecutable = $hermesCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-
-if (-not $hermesExecutable) {
-    $hermesCommand = Get-Command hermes -ErrorAction SilentlyContinue
-    if ($hermesCommand) { $hermesExecutable = $hermesCommand.Source }
-}
-
-if (-not $hermesExecutable) {
-    throw "Hermes Agent installed but its executable could not be located."
-}
-
-& $hermesExecutable plugins install spotify
-if ($LASTEXITCODE -ne 0) {
-    throw "Hermes Agent was installed, but its official Spotify plugin could not be installed."
-}
-
-Write-Host "HERMES_EXECUTABLE=$hermesExecutable"
-OK "Hermes Agent and official Spotify plugin installed and verified"
 function Test-AprilGuiDependencies {
     param(
         [string]$ProjectRoot,
@@ -898,7 +928,9 @@ function Test-AprilGuiDependencies {
     $rootPackage = $lock.packages[""]
 
     foreach ($section in @("dependencies", "devDependencies", "optionalDependencies")) {
-        $packageSection = $package.$section
+        # Not every section exists in package.json; strict mode rejects missing ones.
+        $sectionProperty = $package.PSObject.Properties[$section]
+        $packageSection = if ($null -ne $sectionProperty) { $sectionProperty.Value } else { $null }
         $lockSection = if ($rootPackage.ContainsKey($section)) {
             $rootPackage[$section]
         } else {
@@ -1042,6 +1074,11 @@ Write-Host "[OK] April configuration validated"
 Write-Host "[OK] GUI dependencies installed"
 Write-Host "[OK] GUI build passed"
 Write-Host "[OK] Backend import passed"
+if ($HermesReady) {
+    Write-Host "[OK] Hermes Agent installed"
+} else {
+    Warn "Hermes Agent is not installed (optional)"
+}
 Write-Host ""
 Write-Host "NEXT:"
 Write-Host "1. Edit .env and add your own API keys."

@@ -21,6 +21,9 @@ The setup script automatically downloads the GUI source into the project’s
 If a valid GUI checkout already exists beside the backend, setup detects and
 uses it automatically; it does not move or delete that folder.
 
+The backend and GUI repositories are private. The GitHub account signed in to Git
+on the new PC needs access to both, so install Git before running setup.
+
 To use a different GUI repository, set `JARVIS_GUI_REPOSITORY` before running
 setup. The default is the official `GaviiCode/holo-listener-aid` repository.
 
@@ -31,7 +34,7 @@ Open PowerShell in project-jarvis-main:
 Set-ExecutionPolicy -Scope Process Bypass
 .\setup.ps1
 
-The setup script creates .venv, downloads the GUI dependency when needed, installs requirements.txt, installs the official Hermes Agent and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes`, validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
+The setup script creates .venv, downloads the GUI dependency when needed, installs requirements.txt, tries to install the optional Hermes Agent and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes` (setup continues with a warning if this fails), validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
 
 API keys
 
@@ -99,6 +102,8 @@ multiple recipient addresses, set `JARVIS_REMINDER_EMAILS` in
 your local `.env`. Separate multiple addresses with commas or semicolons:
 
 `JARVIS_REMINDER_EMAILS=me@example.com,partner@example.com`
+
+If it is blank, reminders go to the connected Gmail account.
 
 The older single-address variable `JARVIS_REMINDER_EMAIL` is also supported.
 Gmail must be authenticated and connected.
