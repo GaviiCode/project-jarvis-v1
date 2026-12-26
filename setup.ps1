@@ -1299,10 +1299,11 @@ Step "CONFIGURING BACKGROUND WAKE LISTENER"
 $wakeInstaller = Join-Path $AprilRoot "scripts\install_wake_listener.ps1"
 if (Test-Path -LiteralPath $wakeInstaller -PathType Leaf) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeInstaller -ProjectRoot $AprilRoot
-    if ($LASTEXITCODE -ne 0) {
-        throw "Background wake listener installation failed."
+    if ($LASTEXITCODE -eq 0) {
+        OK "Background wake listener configured"
+    } else {
+        Warn "The background wake listener could not be installed. It is optional, and April works without it."
     }
-    OK "Background wake listener configured"
 } else {
     throw "Wake listener installer was not found: $wakeInstaller"
 }

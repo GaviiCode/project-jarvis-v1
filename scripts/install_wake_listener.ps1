@@ -23,7 +23,8 @@ if (-not (Test-Path -LiteralPath $listener -PathType Leaf)) {
 $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 if (-not $existing -and -not $NonInteractive) {
     $answer = Read-Host "Install APRIL's background wake listener at Windows logon? (Y/N)"
-    if ($answer -notmatch "^(y|yes)$") {
+    # Quoted because a missing answer would otherwise count as yes.
+    if ("$answer" -notmatch "^(y|yes)$") {
         Write-Host "[WAKE] Background listener installation skipped."
         exit 0
     }
@@ -37,7 +38,7 @@ $action = New-ScheduledTaskAction `
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $principal = New-ScheduledTaskPrincipal `
     -UserId "$env:USERDOMAIN\$env:USERNAME" `
-    -LogonType InteractiveToken `
+    -LogonType Interactive `
     -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
