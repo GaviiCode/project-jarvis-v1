@@ -578,6 +578,7 @@ class ProviderRequest(BaseModel):
 
 class GroqKeyRequest(BaseModel):
     key: str
+    group: Literal["normal", "special"] = "normal"
 
 
 class GroqKeyIndexRequest(BaseModel):
@@ -1856,6 +1857,7 @@ def voice_worker():
                         voice_assistant.listen(
                             should_abort=voice_request_pending,
                             must_abort=clap_wake_event.is_set,
+                            local_only=True,
                         )
                     )
 

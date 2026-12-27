@@ -18,7 +18,7 @@ from voice.microphone import MicrophoneManager
 from voice.audio import AudioNormalizer
 from voice.vad import VoiceActivityDetector
 from voice.speech_capture import SpeechCapture
-from voice.stt import SpeechToText
+from voice.stt import CommandTranscriber, SpeechToText
 from voice.tts_engine import TextToSpeech
 from voice.speech_formatter import SpeechFormatter
 from voice.interruption import (
@@ -393,6 +393,11 @@ class VoiceAssistant:
             device="cpu",
             compute_type="int8",
         )
+
+        # self.stt stays on this PC and serves standby and interruptions.
+        self.command_stt = CommandTranscriber(self.stt)
+
+        self.command_stt.load_backup()
 
         # ==================================================
         # TTS
@@ -3040,7 +3045,9 @@ class VoiceAssistant:
         if self.interrupt_vad is None:
 
             # Separate from self.vad, which listen() uses.
-            self.interrupt_vad = VoiceActivityDetector()
+            self.interrupt_vad = VoiceActivityDetector(
+                VoiceActivityDetector.INTERRUPTION_NOISE_FLOOR_RMS
+            )
 
         self.interrupt_vad.model.reset_states()
 
@@ -4369,7 +4376,13 @@ class VoiceAssistant:
         self,
         should_abort=None,
         must_abort=None,
+        local_only=False,
     ):
+        """Wait for speech and return its text.
+
+        local_only keeps the recording on this PC. Use it whenever the
+        user may not be talking to April, such as while she sleeps.
+        """
 
         print()
         print("=" * 60)
@@ -4417,7 +4430,11 @@ class VoiceAssistant:
         try:
 
             text = (
-                self.stt.transcribe(
+                (
+                    self.stt
+                    if local_only
+                    else self.command_stt
+                ).transcribe(
                     speech
                 )
             )

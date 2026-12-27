@@ -17,11 +17,15 @@ class SpeechCapture:
         return complete audio
     """
 
+    # Quiet speech is raised to this level before it is transcribed.
+    SPEECH_LEVEL = 0.1
+    MAX_GAIN = 20.0
+
     def __init__(
         self,
         audio,
         detector,
-        pre_speech_chunks=5,
+        pre_speech_chunks=16,
         max_speech_seconds=15,
     ):
         self.audio = audio
@@ -53,6 +57,9 @@ class SpeechCapture:
         """
 
         print("[CAPTURE] Waiting for speech...")
+
+        # Nothing from the previous command may affect this one.
+        self.detector.reset()
 
         buffer = []
         pre_buffer = []
@@ -164,7 +171,30 @@ class SpeechCapture:
             f"({len(audio) / self.sample_rate:.2f} seconds)"
         )
 
-        return audio
+        return self._raise_level(audio)
+
+    def _raise_level(self, audio):
+        """Make quiet speech louder, without ever clipping it."""
+
+        chunks = audio[: len(audio) // self.chunk_size * self.chunk_size]
+
+        level = np.percentile(
+            np.sqrt((chunks.reshape(-1, self.chunk_size) ** 2).mean(axis=1)),
+            90,
+        )
+
+        peak = np.abs(audio).max()
+
+        if level <= 0:
+            return audio
+
+        gain = min(
+            self.SPEECH_LEVEL / level,
+            self.MAX_GAIN,
+            0.95 / peak,
+        )
+
+        return audio * np.float32(max(1.0, gain))
 
     def reset(self):
         """Reset the underlying VAD state."""

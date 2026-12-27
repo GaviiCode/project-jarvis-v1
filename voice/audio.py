@@ -1,9 +1,66 @@
 
+import math
 import queue
 import threading
 
 import numpy as np
 import sounddevice as sd
+
+
+class Resampler:
+    """Convert a stream of audio blocks from one sample rate to another.
+
+    Removes sound the new rate can't hold; otherwise hiss and hum above
+    8 kHz would turn into false tones in the middle of the speech range.
+    Remembers the end of each block, so blocks join without clicks.
+    """
+
+    def __init__(self, source_rate, target_rate=16000):
+        divisor = math.gcd(int(source_rate), int(target_rate))
+        self._step = int(source_rate) // divisor
+        self._phases = int(target_rate) // divisor
+        self._half = half = math.ceil(24 * max(1, source_rate / target_rate))
+
+        # One low-pass filter for each position an output sample can have
+        # between two input samples.
+        cutoff = 0.94 * min(1, target_rate / source_rate)
+        distance = (
+            np.arange(1 - half, half + 1)
+            - np.arange(self._phases)[:, None] / self._phases
+        )
+        filters = np.sinc(cutoff * distance) * (
+            0.42
+            + 0.5 * np.cos(np.pi * distance / half)
+            + 0.08 * np.cos(2 * np.pi * distance / half)
+        )
+        self._filters = (
+            filters / filters.sum(axis=1, keepdims=True)
+        ).astype(np.float32)
+
+        self._history = np.zeros(half - 1, np.float32)
+        self._position = 0  # of the next output, in 1/phases of a sample
+
+    def process(self, audio):
+        audio = np.asarray(audio, np.float32)
+        if self._step == self._phases:
+            return audio
+
+        samples = np.concatenate((self._history, audio))
+        usable = len(samples) - 2 * self._half + 1
+        positions = np.arange(
+            self._position,
+            max(0, usable) * self._phases,
+            self._step,
+        )
+        start = positions // self._phases
+        windows = samples[start[:, None] + np.arange(2 * self._half)]
+        output = (windows * self._filters[positions % self._phases]).sum(axis=1)
+
+        following = self._position + len(positions) * self._step
+        used = min(following // self._phases, len(samples))
+        self._history = samples[used:]
+        self._position = following - used * self._phases
+        return output.astype(np.float32)
 
 
 class AudioNormalizer:
@@ -82,62 +139,6 @@ class AudioNormalizer:
         return audio.astype(
             np.float32,
             copy=False,
-        )
-
-    def _resample(self, audio, source_rate):
-        """
-        Resample a chunk from the microphone's native
-        sample rate to 16 kHz.
-
-        This method does not assume that every input
-        chunk produces exactly the same number of output
-        samples.
-        """
-
-        audio = np.asarray(
-            audio,
-            dtype=np.float32,
-        )
-
-        if audio.size == 0:
-            return np.empty(
-                0,
-                dtype=np.float32,
-            )
-
-        if source_rate == self.TARGET_SAMPLE_RATE:
-            return audio
-
-        output_length = max(
-            1,
-            int(
-                round(
-                    len(audio)
-                    * self.TARGET_SAMPLE_RATE
-                    / source_rate
-                )
-            ),
-        )
-
-        old_positions = np.arange(
-            len(audio),
-            dtype=np.float64,
-        )
-
-        new_positions = np.linspace(
-            0,
-            len(audio) - 1,
-            output_length,
-        )
-
-        resampled = np.interp(
-            new_positions,
-            old_positions,
-            audio,
-        )
-
-        return resampled.astype(
-            np.float32
         )
 
     def _add_to_buffer(self, audio):
@@ -247,6 +248,11 @@ class AudioNormalizer:
             maxsize=50
         )
 
+        resampler = Resampler(
+            native_rate,
+            self.TARGET_SAMPLE_RATE,
+        )
+
         def stream_callback(
             indata,
             frames,
@@ -271,9 +277,8 @@ class AudioNormalizer:
 
                 # Native sample rate
                 # -> 16 kHz.
-                audio = self._resample(
-                    audio,
-                    native_rate,
+                audio = resampler.process(
+                    audio
                 )
 
                 # Add to persistent buffer.

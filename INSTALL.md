@@ -157,6 +157,23 @@ windows, add words from their titles to `data/config.json`:
 Apps running as administrator can't be controlled. `data/pc_control.log` lists what
 was done, without pictures or typed text.
 
+How April hears you
+
+While April is awake, each thing she hears is sent to Groq to be turned into text.
+That includes other people talking nearby and security commands. While she sleeps,
+and while she listens for interruptions, the sound stays on this PC. If Groq is
+unavailable, a smaller model on this PC takes over.
+
+Settings are in `data/config.json`:
+
+`"speech": {"engine": "groq", "vocabulary": ["Diljit Dosanjh", "Chandigarh"]}`
+
+- `engine`: `"local"` never sends recordings to Groq, but makes more mistakes.
+- `vocabulary`: names, artists and places April should recognize.
+
+If she still mishears you, check the microphone level in Windows under
+Settings > System > Sound > Input.
+
 Interrupting April
 
 Talk over April and she stops. It takes real words, said at a normal voice towards

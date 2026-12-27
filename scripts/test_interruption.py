@@ -61,7 +61,9 @@ def measure(vad, device):
 
 def main():
     device = MicrophoneManager().get_active_microphone()["index"]
-    vad = VoiceActivityDetector()
+    vad = VoiceActivityDetector(
+        VoiceActivityDetector.INTERRUPTION_NOISE_FLOOR_RMS
+    )
     stt = SpeechToText(local_files_only=True)
     tts = TextToSpeech()
 

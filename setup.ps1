@@ -674,7 +674,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 OK "Piper voice and configuration are present and valid"
 
-Step "INSTALLING FASTER-WHISPER BASE MODEL"
+Step "INSTALLING FASTER-WHISPER MODELS"
 
 Push-Location $AprilRoot
 try {
@@ -682,7 +682,7 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Faster-Whisper model download/validation failed."
     }
-    OK "Faster-Whisper base model downloaded and loaded successfully"
+    OK "Faster-Whisper speech models are ready"
 }
 finally {
     Pop-Location
@@ -1352,7 +1352,7 @@ Write-Host ""
 Write-Host "[OK] Python environment ready"
 Write-Host "[OK] Python dependencies installed"
 Write-Host "[OK] Piper en_US-lessac-high installed and verified"
-Write-Host "[OK] Faster-Whisper base model installed and verified"
+Write-Host "[OK] Faster-Whisper speech models installed"
 Write-Host "[OK] .env prepared"
 Write-Host "[OK] April configuration validated"
 Write-Host "[OK] GUI dependencies installed"

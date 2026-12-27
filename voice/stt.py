@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import io
+import threading
+import time
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -65,8 +69,11 @@ class SpeechToText:
 
         print("[STT] Whisper model ready.")
 
-    def transcribe(self, audio):
-        """Transcribe a 16 kHz mono float32 NumPy array."""
+    def transcribe(self, audio, vocabulary=None):
+        """Transcribe a 16 kHz mono float32 NumPy array.
+
+        vocabulary is a hint with names and words that are likely to be said.
+        """
 
         if audio is None:
             return ""
@@ -93,6 +100,7 @@ class SpeechToText:
             language="en",
             beam_size=5,
             vad_filter=False,
+            hotwords=vocabulary,
         )
 
         text_parts = []
@@ -130,3 +138,142 @@ class SpeechToText:
             " ".join(item.text.strip() for item in segments),
             min(item.avg_logprob for item in segments),
         )
+
+
+class CommandTranscriber:
+    """Turn commands into text with Groq's large Whisper model.
+
+    Falls back to a model on this PC when Groq can't be used. Only commands
+    belong here: standby listening must use SpeechToText, which never sends
+    audio anywhere.
+    """
+
+    GROQ_MODEL = "whisper-large-v3-turbo"
+    BACKUP_MODEL = "small.en"
+    TIMEOUT = 6
+
+    # After a failure, don't make every command wait for Groq again.
+    RETRY_AFTER = 60
+
+    def __init__(self, base, settings=None, make_client=None, pool=None):
+        if settings is None:
+            from config.settings import get_speech_settings as settings
+
+        self.base = base
+        self.backup = None
+        self._settings = settings
+        self._make_client = make_client or self._groq_client
+        self._skip_groq_until = 0.0
+        self._pool = pool
+
+    def _key_pool(self):
+        if self._pool is None:
+            from config.groq_keys import pool
+
+            self._pool = pool
+        return self._pool
+
+    def load_backup(self):
+        """Load the better local model without delaying startup."""
+
+        threading.Thread(
+            target=self._load_backup,
+            name="JARVIS-STT-Backup",
+            daemon=True,
+        ).start()
+
+    def _load_backup(self):
+        try:
+            self.backup = SpeechToText(self.BACKUP_MODEL, local_files_only=True)
+        except Exception:
+            print(
+                f"[STT] {self.BACKUP_MODEL} is not installed, so the backup is "
+                f"{self.base.model_size}. Run scripts\\download_models.py to add it."
+            )
+
+    def transcribe(self, audio):
+        audio = np.asarray(audio, dtype=np.float32)
+        if audio.size == 0:
+            return ""
+
+        try:
+            settings = self._settings()
+        except Exception as error:
+            print(f"[STT] Speech settings unreadable, staying local: {error}")
+            settings = {"engine": "local", "vocabulary": []}
+
+        vocabulary = ", ".join(settings["vocabulary"]) or None
+
+        if (
+            settings["engine"] == "groq"
+            and time.monotonic() >= self._skip_groq_until
+        ):
+            try:
+                text = self._ask_groq(audio, vocabulary)
+                print(f"[STT] Groq result: {text}")
+                return text
+            except Exception as error:
+                self._skip_groq_until = time.monotonic() + self.RETRY_AFTER
+                print(f"[STT] Groq unavailable, using this PC: {type(error).__name__}")
+
+        return (self.backup or self.base).transcribe(audio, vocabulary)
+
+    def _groq_client(self, key):
+        from groq import Groq
+
+        return Groq(api_key=key, timeout=self.TIMEOUT, max_retries=0)
+
+    def _ask_groq(self, audio, vocabulary):
+        recording = self._wav(audio)
+        options = {"prompt": vocabulary} if vocabulary else {}
+        last_error = RuntimeError("No Groq API key can be used right now")
+
+        # Limits are per model, so running out here doesn't affect chat, and
+        # the key chosen for chat isn't changed.
+        for key in self._key_pool().candidates("normal", self.GROQ_MODEL):
+            try:
+                result = self._make_client(key.value).audio.transcriptions.create(
+                    file=("command.wav", recording),
+                    model=self.GROQ_MODEL,
+                    language="en",
+                    temperature=0,
+                    response_format="verbose_json",
+                    **options,
+                )
+                return self._text(result)
+            except Exception as error:
+                last_error = error
+                if not self._key_pool().report_failure(key, self.GROQ_MODEL, error):
+                    raise
+        raise last_error
+
+    @staticmethod
+    def _text(result):
+        """The recognized words, without ones invented for silence."""
+
+        segments = getattr(result, "segments", None)
+        if not segments:
+            return str(result.text or "").strip()
+
+        words = []
+        for segment in segments:
+            if not isinstance(segment, dict):
+                segment = vars(segment)
+            silent = (
+                segment.get("no_speech_prob", 0) > 0.6
+                and segment.get("avg_logprob", 0) < -0.6
+            )
+            if not silent:
+                words.append(str(segment.get("text", "")).strip())
+        return " ".join(words).strip()
+
+    @staticmethod
+    def _wav(audio):
+        samples = np.clip(np.nan_to_num(audio), -1.0, 1.0)
+        file = io.BytesIO()
+        with wave.open(file, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16000)
+            wav.writeframes((samples * 32767).astype("<i2").tobytes())
+        return file.getvalue()

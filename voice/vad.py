@@ -7,11 +7,12 @@ class VoiceActivityDetector:
     SAMPLE_RATE = 16000
     CHUNK_SIZE = 512
 
-    SPEECH_START_THRESHOLD = 0.60
+    SPEECH_START_THRESHOLD = 0.50
     SPEECH_END_THRESHOLD = 0.35
 
     START_CONFIRMATION_CHUNKS = 2
-    END_CONFIRMATION_CHUNKS = 22
+    # 0.9 seconds, so a short pause doesn't cut a command in half.
+    END_CONFIRMATION_CHUNKS = 28
 
     # Target RMS level each chunk is normalized to before VAD scoring.
     # Tuned so a normal speaking voice on a quiet built-in laptop mic
@@ -22,14 +23,20 @@ class VoiceActivityDetector:
     # Below this raw RMS we treat the chunk as silence/noise floor and
     # skip normalization entirely, so we don't amplify hiss/hum into
     # a false "loud" signal that fools the VAD into firing on noise.
-    NOISE_FLOOR_RMS = 0.0015
+    NOISE_FLOOR_RMS = 0.0008
+
+    # For noticing someone talking over April, where hiss matters more
+    # than catching quiet speech.
+    INTERRUPTION_NOISE_FLOOR_RMS = 0.0015
 
     # Cap how much we're willing to amplify a single chunk, so a
     # sudden pop/click near the mic can't get boosted into a huge
     # spike that trips speech_started falsely.
     MAX_GAIN = 15.0
 
-    def __init__(self):
+    def __init__(self, noise_floor=NOISE_FLOOR_RMS):
+
+        self.noise_floor = noise_floor
 
         print("[VAD] Loading Silero VAD...")
 
@@ -40,13 +47,15 @@ class VoiceActivityDetector:
         self.start_counter = 0
         self.end_counter = 0
 
+        self._forget_audio = False
+
         print("[VAD] Silero VAD ready.")
 
     def _normalize_chunk(self, audio):
 
         rms = float(torch.sqrt(torch.mean(audio ** 2)))
 
-        if rms < self.NOISE_FLOOR_RMS:
+        if rms < self.noise_floor:
             return audio
 
         gain = self.TARGET_RMS / rms
@@ -65,6 +74,12 @@ class VoiceActivityDetector:
 
         if len(audio) != self.CHUNK_SIZE:
             return None
+
+        if self._forget_audio:
+
+            self._forget_audio = False
+
+            self.model.reset_states()
 
         audio = self._normalize_chunk(audio)
 
@@ -157,4 +172,6 @@ class VoiceActivityDetector:
         self.start_counter = 0
         self.end_counter = 0
 
-        print("[VAD] State reset.")
+        # Done with the next chunk, because reset() can be called from
+        # another thread while the model is running.
+        self._forget_audio = True

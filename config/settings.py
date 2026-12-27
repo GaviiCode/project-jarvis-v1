@@ -210,6 +210,32 @@ def get_interruption_settings():
     }
 
 
+DEFAULT_VOCABULARY = [
+    "April", "Jarvis", "Spotify", "YouTube", "Gmail", "Chrome",
+    "WhatsApp", "VS Code",
+]
+
+
+def get_speech_settings():
+    """How commands become text: {"engine", "vocabulary"}.
+
+    engine "groq" sends recordings of commands to Groq; anything else keeps
+    them on this PC. vocabulary lists the user's own names and words.
+    """
+
+    saved = load_config().get("speech", {})
+    engine = str(saved.get("engine", "groq")).strip().lower()
+    words = saved.get("vocabulary", [])
+    if not isinstance(words, list):
+        words = []
+    words = [str(word).strip() for word in words if str(word).strip()]
+    return {
+        "engine": "groq" if engine == "groq" else "local",
+        # The user's words come first: only so many fit in the hint.
+        "vocabulary": list(dict.fromkeys(words + DEFAULT_VOCABULARY))[:60],
+    }
+
+
 def set_interruption_threshold(threshold):
     """Save how loudly someone must talk to stop April."""
 

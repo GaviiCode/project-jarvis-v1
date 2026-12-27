@@ -105,7 +105,6 @@ class WakeLauncher:
         self.capture = SpeechCapture(
             audio=self.audio,
             detector=self.vad,
-            pre_speech_chunks=5,
             max_speech_seconds=8,
         )
 

@@ -19,5 +19,9 @@
         "name": "April",
         "wake_phrase": "april",
         "humor": 100
+    },
+    "speech": {
+        "engine": "groq",
+        "vocabulary": []
     }
 }

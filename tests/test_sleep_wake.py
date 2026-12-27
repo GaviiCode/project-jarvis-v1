@@ -92,6 +92,7 @@ class CaptureTests(unittest.TestCase):
         detector = SimpleNamespace(
             SAMPLE_RATE=16000,
             CHUNK_SIZE=512,
+            reset=lambda: None,
             process=lambda chunk: dict(
                 {"probability": 0, "speech_started": False, "speech_ended": False},
                 **next(feed),
