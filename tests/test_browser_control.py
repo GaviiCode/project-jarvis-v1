@@ -28,6 +28,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/slow":
             time.sleep(1.5)
+        if self.path == "/stuck":
+            time.sleep(3)
         body = HOME if self.path == "/" else f"<title>{self.path}</title><h1>Page</h1>"
         if self.path == "/file":
             self.send_response(200)
@@ -37,6 +39,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
         self.end_headers()
         self.wfile.write(body.encode())
+        if self.path == "/unfinished":
+            self.wfile.flush()
+            time.sleep(3)
 
     do_POST = do_GET
 
@@ -97,6 +102,21 @@ def test_waits_for_a_slow_page_after_a_click(browser, site):
     ))
     browser.click("slow page")
     assert browser.current_url() == site + "/slow"
+
+
+def test_page_that_never_starts_loading_is_not_called_open(browser, site):
+    def limit(milliseconds):
+        browser._call(lambda: browser._context.set_default_navigation_timeout(milliseconds))
+
+    limit(1000)
+    try:
+        with pytest.raises(BrowserProblem, match="isn't loading"):
+            browser.open(site + "/stuck", new_tab=False)
+        # One that has begun is only slow, and keeps loading.
+        assert browser.open(site + "/unfinished", new_tab=False) == 0
+        assert browser.current_url() == site + "/unfinished"
+    finally:
+        limit(browser_control.PAGE_TIMEOUT_MS)
 
 
 def test_search_box_hidden_behind_a_button(browser, site):

@@ -423,6 +423,7 @@ class BrowserController:
             page = self._live_page(start=True)
             if new_tab and page.url not in BLANK_PAGES:
                 page = self._new_page()
+            before = page.url
             try:
                 response = self._goto(page, url)
             except Exception as error:
@@ -432,8 +433,12 @@ class BrowserController:
                 if "ERR_ABORTED" in text or "Download is starting" in text:
                     return 0
                 if "Timeout" in text:
-                    # Slow pages usually keep loading in the window.
                     page.bring_to_front()
+                    if page.url == before != url:
+                        raise BrowserProblem(
+                            "That page isn't loading in Chrome. If it stays blank, restart Chrome and try again."
+                        ) from None
+                    # Slow pages usually keep loading in the window.
                     return 0
                 raise BrowserProblem(f"That page would not load: {_short(error)}") from None
             page.bring_to_front()
