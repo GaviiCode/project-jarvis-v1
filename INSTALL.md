@@ -127,6 +127,23 @@ types into password or card boxes.
 
 `Click sign in`, `Scroll down`, `Go back` or `Close the browser`
 
+YouTube
+
+Say `Open YouTube` first. While that tab is open, these go to YouTube instead of Spotify
+or the AI:
+
+- Search: "search mrbeast", "search lofi and play the first video".
+- Click what's on the page: "click this video Squid Game", "click the second video".
+- Play, searching if it isn't on the page: "play Squid Game by MrBeast", "play the latest
+  video by MKBHD".
+- Control: "pause", "play", "full screen", "exit full screen", "volume up", "volume 50",
+  "mute", "next video", "previous video", "skip the ad", "skip forward 30 seconds",
+  "go to 2:30", "restart the video", "speed 1.5", "captions on".
+
+"Play some music", "play the song Hello" and anything "on Spotify" still go to Spotify.
+"Play Squid Game by MrBeast on YouTube" works without opening YouTube first. JARVIS
+can't see YouTube tabs you opened yourself unless you share them with it.
+
 Seeing and controlling the PC
 
 This is off until you say or type "enable PC control". It needs `GEMINI_API_KEY`.

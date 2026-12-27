@@ -504,45 +504,46 @@ class BrowserController:
     def click(self, target: str, position: int | None = None) -> str:
         """Click something by its visible name. ``position`` is 1-based; -1 is last."""
 
-        def job():
-            choices, self._choices, self._pending = self._choices, [], None
-            page = self._live_page()
-            found = self._find_clickable(page, target) if target else choices
-            if not found:
-                raise BrowserProblem(
-                    f"I can't find \"{target}\" on this page." if target
-                    else "Tell me the name of what to click."
+        return self._call(lambda: self._click_now(target, position))
+
+    def _click_now(self, target: str, position: int | None) -> str:
+        """The work of click(). Only for the worker thread."""
+        choices, self._choices, self._pending = self._choices, [], None
+        page = self._live_page()
+        found = self._find_clickable(page, target) if target else choices
+        if not found:
+            raise BrowserProblem(
+                f"I can't find \"{target}\" on this page." if target
+                else "Tell me the name of what to click."
+            )
+        handles = [item.element_handle() if hasattr(item, "element_handle") else item for item in found]
+        details = [handle.evaluate(_DESCRIBE_JS) for handle in handles]
+
+        if position is not None:
+            index = position - 1 if position > 0 else len(handles) + position
+            if not 0 <= index < len(handles):
+                raise BrowserProblem(f"There are only {len(handles)} matches on this page.")
+        else:
+            # Links that share a name (menu and footer, say) are not a choice
+            # anyone can make by voice, so the first one is used.
+            distinct = {item["label"].lower() for item in details}
+            if len(distinct) > 1:
+                self._choices = handles
+                names = "; ".join(
+                    f"{number}, {item['label'] or 'unnamed'}"
+                    for number, item in enumerate(details[:5], 1)
                 )
-            handles = [item.element_handle() if hasattr(item, "element_handle") else item for item in found]
-            details = [handle.evaluate(_DESCRIBE_JS) for handle in handles]
+                more = f" and {len(details) - 5} more" if len(details) > 5 else ""
+                return f"I found several: {names}{more}. Say \"click number\" and which one."
+            index = 0
 
-            if position is not None:
-                index = position - 1 if position > 0 else len(handles) + position
-                if not 0 <= index < len(handles):
-                    raise BrowserProblem(f"There are only {len(handles)} matches on this page.")
-            else:
-                # Links that share a name (menu and footer, say) are not a choice
-                # anyone can make by voice, so the first one is used.
-                distinct = {item["label"].lower() for item in details}
-                if len(distinct) > 1:
-                    self._choices = handles
-                    names = "; ".join(
-                        f"{number}, {item['label'] or 'unnamed'}"
-                        for number, item in enumerate(details[:5], 1)
-                    )
-                    more = f" and {len(details) - 5} more" if len(details) > 5 else ""
-                    return f"I found several: {names}{more}. Say \"click number\" and which one."
-                index = 0
-
-            handle, detail = handles[index], details[index]
-            label = detail["label"] or target or "it"
-            if not detail["label"]:
-                return self._ask(page, "click a button that has no readable name", handle=handle)
-            if detail["posts"] or _RISKY.search(label) or _RISKY.search(target):
-                return self._ask(page, f"click \"{label}\"", handle=handle, label=detail["label"])
-            return self._press(page, handle, label)
-
-        return self._call(job)
+        handle, detail = handles[index], details[index]
+        label = detail["label"] or target or "it"
+        if not detail["label"]:
+            return self._ask(page, "click a button that has no readable name", handle=handle)
+        if detail["posts"] or _RISKY.search(label) or _RISKY.search(target):
+            return self._ask(page, f"click \"{label}\"", handle=handle, label=detail["label"])
+        return self._press(page, handle, label)
 
     def _press(self, page, handle, label: str) -> str:
         try:

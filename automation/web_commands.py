@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from automation import app_launcher, browser
+from automation import app_launcher, browser, youtube
 from automation.browser_control import (
     BrowserProblem,
     BrowserUnavailable,
@@ -67,6 +67,8 @@ def handle_web_action(tool, arguments) -> str:
 
 def _control(arguments: dict) -> str:
     action = arguments.get("action")
+    if action == "youtube":
+        return _youtube(arguments)
     if action == "click":
         return controller.click(str(arguments.get("target") or ""), arguments.get("position"))
     if action == "type":
@@ -90,6 +92,20 @@ def _control(arguments: dict) -> str:
     if action == "close":
         return controller.close_tabs()
     return "I don't know how to do that in the browser."
+
+
+def _youtube(arguments: dict) -> str:
+    try:
+        return youtube.run(controller, arguments)
+    except BrowserUnavailable:
+        wanted = arguments.get("query") or " ".join(
+            str(arguments[name]) for name in ("title", "channel") if arguments.get(name)
+        )
+        if not wanted:
+            raise
+        # Without control, showing the results is the most that can be done.
+        _open_normally(browser.site_search_url(youtube.HOME, wanted))
+        return _uncontrolled(f"Here are the YouTube results for {wanted}.")
 
 
 def _chrome_path() -> str | None:

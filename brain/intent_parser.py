@@ -5,6 +5,8 @@ from brain.models import Intent
 from automation.browser import is_known_site, site_key
 from automation.browser_control import controller as browser_controller
 from automation.reminders import WHEN, parse_due_time, tidy_time_words
+from automation.youtube import is_youtube
+from automation.youtube_phrases import parse_youtube
 from automation.web_phrases import (
     has_web_words,
     is_idiom,
@@ -137,6 +139,18 @@ class IntentParser:
 
         intent = self._parse_security(text)
         if intent:
+            return intent
+
+        # ----------------------------------------------------
+        # YouTube
+        #
+        # Before PC control and Spotify, so "click", "play" and
+        # "volume up" go to the video while YouTube is open.
+        # ----------------------------------------------------
+
+        intent = self._parse_youtube(original)
+        if intent:
+            pc_agent.forget_question()
             return intent
 
         # ----------------------------------------------------
@@ -1782,6 +1796,29 @@ class IntentParser:
                 "arguments": arguments,
             },
             confidence=0.98,
+        )
+
+    @staticmethod
+    def _parse_youtube(original: str):
+
+        arguments = parse_youtube(
+            original,
+            on_youtube=is_youtube(browser_controller.current_url()),
+        )
+        # "continue" picks a stopped PC task back up first.
+        if arguments is None or (
+            arguments["do"] == "resume" and pc_agent.can_continue()
+        ):
+            return None
+
+        return Intent(
+            intent="mcp_tool",
+            entities={
+                "server": "web",
+                "tool": "browser_control",
+                "arguments": arguments,
+            },
+            confidence=0.99,
         )
 
     @staticmethod
