@@ -14,7 +14,7 @@ import voice.voice_assistant as va
 from config.groq_keys import GroqKeyPool
 from voice.audio import Resampler
 from voice.speech_capture import SpeechCapture
-from voice.stt import CommandTranscriber
+from voice.stt import CommandTranscriber, SpeechToText
 from voice.vad import VoiceActivityDetector
 
 SPEECH = np.full(16000, 0.1, np.float32)
@@ -100,6 +100,12 @@ class CaptureTests(unittest.TestCase):
         audio = np.full(5120, 0.01, np.float32)
         audio[100] = 0.8
         self.assertLessEqual(float(capture._raise_level(audio).max()), 0.951)
+
+
+    def test_a_short_word_is_kept_but_a_noise_is_not(self):
+        self.assertGreater(len(self.capture([0.9] * 6 + [0.1] * 40)), 0)
+        self.assertEqual(len(self.capture([0.9] * 3 + [0.1] * 40)), 0)  # a click
+        self.assertEqual(len(self.capture([0.6] * 20 + [0.1] * 40)), 0)  # a hum
 
 
 class FakeGroq:
@@ -197,6 +203,41 @@ class TranscriberTests(unittest.TestCase):
         stt = self.make(groq)
         self.assertEqual(stt.transcribe(SPEECH), "")
         self.assertEqual(stt.transcribe(SPEECH), "Stop.")
+
+    def test_words_groq_invented_for_noise_are_dropped(self):
+        # Real answers to recordings of noise. Groq gives no_speech_prob 0.
+        stt = self.make(FakeGroq())
+        hint = "April, Jarvis, Spotify, YouTube, Gmail, Chrome, WhatsApp, VS Code"
+        for text, certain in (
+            (".", -0.39),
+            ("3", -0.98),
+            ("Thank you.", -0.95),
+            ("Sous-titrage ST' 501", -0.75),
+            ("Sotify, YouTube, Gmail, C", -1.16),
+            ("April, Jarvis, Spotify, YouTube, Gmail, CQ", -0.22),
+        ):
+            self.assertEqual(stt._text(reply(text, 0, certain), hint), "", text)
+
+    def test_real_commands_are_kept(self):
+        stt = self.make(FakeGroq())
+        hint = "April, Jarvis, Spotify, YouTube, Gmail, Chrome, WhatsApp, VS Code"
+        for text, certain in (
+            ("April", -0.63),
+            ("Spotify", -0.59),
+            ("Next video", -0.74),
+            ("Thank you", -0.59),
+            ("Open Spotify, YouTube and Gmail", -0.5),
+        ):
+            self.assertEqual(stt._text(reply(text, 0, certain), hint), text)
+
+    def test_this_pc_also_drops_invented_words(self):
+        stt = SpeechToText.__new__(SpeechToText)
+        heard = [
+            SimpleNamespace(text=" You", no_speech_prob=0.895, avg_logprob=-0.93),
+            SimpleNamespace(text=" next video", no_speech_prob=0.04, avg_logprob=-0.89),
+        ]
+        stt.model = SimpleNamespace(transcribe=lambda *_, **__: (heard, None))
+        self.assertEqual(stt.transcribe(SPEECH), "next video")
 
 
 class PrivacyTests(unittest.TestCase):

@@ -104,8 +104,11 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(len(self.capture([{}] * 9).listen(lambda: True)), 0)
 
     def test_request_never_cuts_off_someone_speaking(self):
-        capture = self.capture([{"speech_started": True}, {}, {"speech_ended": True}])
-        self.assertEqual(len(capture.listen(lambda: True)), 3 * 512)
+        speaking = {"probability": 0.9}
+        capture = self.capture(
+            [{**speaking, "speech_started": True}, *[speaking] * 5, {"speech_ended": True}]
+        )
+        self.assertEqual(len(capture.listen(lambda: True)), 7 * 512)
 
 
 class ServerTests(unittest.TestCase):

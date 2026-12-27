@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 import threading
 import time
 import wave
@@ -12,6 +13,51 @@ from faster_whisper import WhisperModel
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_DIRECTORY = PROJECT_ROOT / "models" / "stt"
+
+
+# What Whisper tends to write when it is given noise instead of speech.
+STOCK_PHRASES = re.compile(
+    r"you|(?:okay |ok )?thank you(?: (?:very|so) much)?(?: for watching)?"
+    r"|thanks(?: for watching)?|please subscribe"
+    r"|(?:sous titrage|subtitles by|transcription by)\b.*"
+)
+
+
+def _words(text):
+    return re.findall(r"\w+", str(text or "").lower())
+
+
+def spoken_text(segments, vocabulary=None, least_certain=-10.0):
+    """Join (text, no_speech_prob, avg_logprob) segments that were really said.
+
+    Whisper invents words for noise: stock phrases, stray punctuation, or the
+    vocabulary hint itself. least_certain is the lowest log probability to
+    accept; near 0 is certain.
+    """
+
+    hints = set(_words(vocabulary))
+    kept = []
+
+    for text, no_speech, certainty in segments:
+        text = str(text or "").strip()
+        words = _words(text)
+
+        invented = (
+            not words
+            or certainty < least_certain
+            or (no_speech > 0.6 and certainty < -0.6)
+            or (certainty < -0.6 and STOCK_PHRASES.fullmatch(" ".join(words)))
+            # The hint read back as a list. Its last word is often cut off.
+            or (len(words) > 3 and hints.issuperset(words[:-1]))
+        )
+
+        if invented:
+            if text:
+                print(f"[STT] Ignored, probably noise: {text}")
+        else:
+            kept.append(text)
+
+    return " ".join(kept)
 
 
 class SpeechToText:
@@ -103,13 +149,13 @@ class SpeechToText:
             hotwords=vocabulary,
         )
 
-        text_parts = []
-        for segment in segments:
-            text = segment.text.strip()
-            if text:
-                text_parts.append(text)
-
-        text = " ".join(text_parts).strip()
+        text = spoken_text(
+            (
+                (item.text, item.no_speech_prob, item.avg_logprob)
+                for item in segments
+            ),
+            vocabulary,
+        )
         print(f"[STT] Result: {text}")
         return text
 
@@ -151,6 +197,10 @@ class CommandTranscriber:
     GROQ_MODEL = "whisper-large-v3-turbo"
     BACKUP_MODEL = "small.en"
     TIMEOUT = 6
+
+    # Groq reports no_speech_prob as 0 even for pure noise, so certainty has to
+    # tell them apart. Measured: speech -0.07 to -0.82, noise down to -1.16.
+    LEAST_CERTAIN = -0.9
 
     # After a failure, don't make every command wait for Groq again.
     RETRY_AFTER = 60
@@ -240,32 +290,36 @@ class CommandTranscriber:
                     response_format="verbose_json",
                     **options,
                 )
-                return self._text(result)
+                return self._text(result, vocabulary)
             except Exception as error:
                 last_error = error
                 if not self._key_pool().report_failure(key, self.GROQ_MODEL, error):
                     raise
         raise last_error
 
-    @staticmethod
-    def _text(result):
+    @classmethod
+    def _text(cls, result, vocabulary=None):
         """The recognized words, without ones invented for silence."""
 
         segments = getattr(result, "segments", None)
         if not segments:
-            return str(result.text or "").strip()
+            return spoken_text([(result.text, 0, 0)], vocabulary)
 
-        words = []
-        for segment in segments:
-            if not isinstance(segment, dict):
-                segment = vars(segment)
-            silent = (
-                segment.get("no_speech_prob", 0) > 0.6
-                and segment.get("avg_logprob", 0) < -0.6
-            )
-            if not silent:
-                words.append(str(segment.get("text", "")).strip())
-        return " ".join(words).strip()
+        segments = [
+            item if isinstance(item, dict) else vars(item) for item in segments
+        ]
+        return spoken_text(
+            (
+                (
+                    item.get("text"),
+                    item.get("no_speech_prob", 0),
+                    item.get("avg_logprob", 0),
+                )
+                for item in segments
+            ),
+            vocabulary,
+            cls.LEAST_CERTAIN,
+        )
 
     @staticmethod
     def _wav(audio):

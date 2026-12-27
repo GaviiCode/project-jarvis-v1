@@ -1,3 +1,5 @@
+from collections import deque
+
 import numpy as np
 
 
@@ -20,6 +22,12 @@ class SpeechCapture:
     # Quiet speech is raised to this level before it is transcribed.
     SPEECH_LEVEL = 0.1
     MAX_GAIN = 20.0
+
+    # A click, cough or hum can start a capture, but only a voice keeps going.
+    # Even a quick "stop" has about 9 chunks (0.3 seconds) of clear speech.
+    VOICE_PROBABILITY = 0.5
+    CLEAR_VOICE_PROBABILITY = 0.8
+    MIN_VOICE_CHUNKS = 5
 
     def __init__(
         self,
@@ -66,6 +74,9 @@ class SpeechCapture:
 
         capturing = False
         speech_chunks = 0
+        probabilities = deque(
+            maxlen=self.max_chunks + self.pre_speech_chunks + 1
+        )
 
         for chunk in self.audio.stream():
 
@@ -85,6 +96,8 @@ class SpeechCapture:
             result = self.detector.process(chunk)
 
             probability = result["probability"]
+
+            probabilities.append(probability)
 
             # -----------------------------------------
             # WAITING FOR SPEECH
@@ -158,6 +171,15 @@ class SpeechCapture:
                 dtype=np.float32,
             )
 
+        if not self._has_voice(list(probabilities)[-len(buffer):]):
+
+            print("[CAPTURE] Ignored a sound that wasn't speech.")
+
+            return np.empty(
+                0,
+                dtype=np.float32,
+            )
+
         audio = np.concatenate(buffer)
 
         audio = np.asarray(
@@ -172,6 +194,16 @@ class SpeechCapture:
         )
 
         return self._raise_level(audio)
+
+    def _has_voice(self, probabilities):
+        voiced = [
+            item for item in probabilities if item >= self.VOICE_PROBABILITY
+        ]
+
+        return (
+            len(voiced) >= self.MIN_VOICE_CHUNKS
+            and max(voiced) >= self.CLEAR_VOICE_PROBABILITY
+        )
 
     def _raise_level(self, audio):
         """Make quiet speech louder, without ever clipping it."""
