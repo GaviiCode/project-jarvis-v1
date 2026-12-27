@@ -6,8 +6,8 @@
     },
     "groq": {
         "model": "openai/gpt-oss-20b",
-        "power_model": "openai/gpt-oss-120b",
-        "power_key_index": 2
+        "special_model": "openai/gpt-oss-120b",
+        "special_tasks": ["hard", "coding", "writing"]
     },
     "ollama": {
         "model": "llama3:latest"

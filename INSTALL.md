@@ -77,6 +77,32 @@ TAVILY_API_KEY
 Web search and webpage reading work through JARVIS’s built-in web MCP server
 without a Tavily key. `TAVILY_API_KEY` is optional.
 
+Groq keys
+
+`.env.example` is the template for `.env` and explains every setting.
+
+Everyday keys are `GROQ_API_KEY`, `GROQ_API_KEY_2`, `GROQ_API_KEY_3` and so on, as
+many as you like. When one runs out, April moves to the next and stays there. When
+all have run out she answers with Ollama on this PC until Groq accepts one again.
+Groq counts usage per account, so keys from the same account run out together.
+
+Special keys are `GROQ_SPECIAL_KEY`, `GROQ_SPECIAL_KEY_2` and so on. April uses them
+with Groq's best model for hard questions, coding and writing. When they run out, the
+everyday keys and model take over. To turn an everyday key into a special one, rename
+its line. Change the model or tasks in `data/config.json`:
+
+`"special_model": "openai/gpt-oss-120b", "special_tasks": ["hard", "coding", "writing"]`
+
+`Switch to the second key`, `Use the next key` or `Use special key 2`
+
+`Which key are you using?` or `Show my keys`
+
+`Use your best model: should I learn Rust or Go?`
+
+You can also type `add groq key` or `add special groq key` followed by the key in the
+chat. It is saved on this PC in `data/groq_keys.json` and isn't sent to the AI. Don't
+say keys out loud.
+
 Websites
 
 JARVIS opens sites in your own Chrome, where you are already signed in. To let it

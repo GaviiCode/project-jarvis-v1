@@ -1,6 +1,7 @@
 import threading
 import time
 from datetime import datetime
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +12,11 @@ from providers.provider_manager import ProviderManager
 from brain.intent_parser import IntentParser
 
 from voice.voice_assistant import VoiceAssistant
+from commands.groq_key_commands import (
+    handle_groq_key_action,
+    is_groq_key_action,
+)
+from config.groq_keys import hide_groq_keys
 from voice.audio import AudioNormalizer
 from voice.clap_detector import ClapWatcher
 from voice.wake_word import WakeWordDetector
@@ -383,7 +389,7 @@ def get_text_chat_memory_context(message: str):
 
 
 class PageReply(str):
-    """A reply that quotes a page or the screen and must stay out of the AI's history."""
+    """A reply that quotes a page or the screen, or is about keys, and must stay out of the AI's history."""
 
 
 def handle_text_web_command(message: str) -> str | None:
@@ -458,6 +464,16 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
         if intent.intent != "local_action" or not isinstance(entities, dict):
             return None
 
+        if is_groq_key_action(entities.get("action")):
+            # Kept out of the AI's history: the message may contain a key.
+            return PageReply(
+                handle_groq_key_action(
+                    entities["action"],
+                    entities.get("arguments"),
+                    provider_manager,
+                )
+            )
+
         if is_security_action(entities.get("action")):
             return handle_security_action(
                 entities["action"], entities.get("arguments")
@@ -473,31 +489,6 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
             )
 
         if entities.get("action") != "launch_application":
-            if entities.get("action") == "list_groq_keys":
-                keys = provider_manager.get_groq_keys()
-                active = next((item["index"] + 1 for item in keys if item["active"]), None)
-                return f"You have {len(keys)} Groq API keys. Active key: {active or 'none'}."
-
-            if entities.get("action") == "select_groq_key":
-                arguments = entities.get("arguments", {})
-                index = int(arguments.get("index", 0))
-                provider_manager.select_groq_key(index)
-                return (
-                    f"Groq API key {index + 1} is now active. "
-                    f"Using {provider_manager.get_model()}."
-                )
-
-            if entities.get("action") == "add_groq_key":
-                arguments = entities.get("arguments", {})
-                provider_manager.add_groq_key(str(arguments.get("key", "")))
-                return "The Groq API key was added to the local key pool."
-
-            if entities.get("action") == "remove_groq_key":
-                arguments = entities.get("arguments", {})
-                index = int(arguments.get("index", 0))
-                provider_manager.remove_groq_key(index)
-                return f"Groq API key {index + 1} was removed."
-
             if entities.get("action") == "get_humor":
                 return f"April's humor level is {get_humor_level()}%."
 
@@ -732,7 +723,7 @@ def get_groq_keys():
 @app.post("/groq/keys")
 def add_groq_key(request: GroqKeyRequest):
     try:
-        index = provider_manager.add_groq_key(request.key)
+        index = provider_manager.add_groq_key(request.key, request.group)
         return {
             "success": True,
             "index": index,
@@ -1633,7 +1624,7 @@ def voice_process(
         print()
         print("=" * 60)
         print("[VOICE API] Processing")
-        print(message)
+        print(hide_groq_keys(message))
         print("=" * 60)
 
         response = voice_assistant.process(
@@ -2188,7 +2179,7 @@ def voice_worker():
             print(
                 "[VOICE] Processing command:"
             )
-            print(message)
+            print(hide_groq_keys(message))
 
             try:
 

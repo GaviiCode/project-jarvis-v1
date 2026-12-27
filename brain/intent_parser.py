@@ -17,6 +17,7 @@ from automation.web_phrases import (
 from control.agent import agent as pc_agent
 from control.commands import parse_command as parse_pc_command
 from control.commands import parse_in_control
+from commands.groq_key_commands import parse_command as parse_groq_key_command
 from security.commands import parse_command as parse_security_command
 from dataclasses import dataclass
 from datetime import datetime
@@ -119,6 +120,18 @@ class IntentParser:
         text = self._normalize(original)
 
         # ----------------------------------------------------
+        # Groq keys
+        #
+        # First, so that a pasted key goes nowhere else and
+        # "switch to the second key" isn't taken for a window.
+        # ----------------------------------------------------
+
+        command = parse_groq_key_command(original)
+        if command:
+            pc_agent.forget_question()
+            return Intent(intent="local_action", entities=command, confidence=0.99)
+
+        # ----------------------------------------------------
         # Security checks
         # ----------------------------------------------------
 
@@ -172,10 +185,6 @@ class IntentParser:
             text,
         )
 
-        if intent:
-            return intent
-
-        intent = self._parse_groq_key_command(original, text)
         if intent:
             return intent
 
@@ -484,58 +493,6 @@ class IntentParser:
             entities={"action": "set_humor", "arguments": arguments},
             confidence=0.97,
         )
-
-    @staticmethod
-    def _parse_groq_key_command(original: str, text: str):
-        mentions_key = re.search(r"\bkeys?\b", text)
-        has_key_context = re.search(r"\b(?:groq|api)\b", text) or re.search(
-            r"\bmy\s+keys?\b|\bkey\s*\d+\b|\ball\s+keys?\b",
-            text,
-        )
-        if not mentions_key or not has_key_context:
-            return None
-
-        if re.search(r"\b(?:list|show|what|which)\b.*\b(?:all\s+)?(?:my\s+)?keys?\b", text):
-            return Intent(
-                intent="local_action",
-                entities={"action": "list_groq_keys", "arguments": {}},
-                confidence=0.99,
-            )
-
-        match = re.search(r"\b(?:switch|use|select|activate)\b.*?\bkey\s*(\d+)\b", text)
-        if match:
-            return Intent(
-                intent="local_action",
-                entities={
-                    "action": "select_groq_key",
-                    "arguments": {"index": int(match.group(1)) - 1},
-                },
-                confidence=0.99,
-            )
-
-        match = re.search(r"\bremove\b.*?\bkey\s*(\d+)\b", text)
-        if match:
-            return Intent(
-                intent="local_action",
-                entities={
-                    "action": "remove_groq_key",
-                    "arguments": {"index": int(match.group(1)) - 1},
-                },
-                confidence=0.99,
-            )
-
-        match = re.search(r"\badd\b.*?\bkey\b\s+(.+)$", original, re.IGNORECASE)
-        if match:
-            return Intent(
-                intent="local_action",
-                entities={
-                    "action": "add_groq_key",
-                    "arguments": {"key": match.group(1).strip()},
-                },
-                confidence=0.99,
-            )
-
-        return None
 
     # ========================================================
     # MEMORY

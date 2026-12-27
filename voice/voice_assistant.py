@@ -33,6 +33,11 @@ from voice.interruption_parser import InterruptionParser
 from providers.provider_manager import ProviderManager
 from brain.intent_parser import IntentParser
 from commands.command_router import CommandRouter
+from commands.groq_key_commands import (
+    handle_groq_key_action,
+    is_groq_key_action,
+)
+from config.groq_keys import hide_groq_keys
 
 # ============================================================
 # FIX: VoiceAssistant previously only imported and connected
@@ -4511,7 +4516,7 @@ class VoiceAssistant:
         print()
         print("=" * 60)
         print("[JARVIS] Processing")
-        print(f"[JARVIS] {message}")
+        print(f"[JARVIS] {hide_groq_keys(message)}")
         print("=" * 60)
 
         # ==================================================
@@ -4567,7 +4572,13 @@ class VoiceAssistant:
             if not isinstance(arguments, dict):
                 arguments = {}
 
-            if is_security_action(action):
+            if is_groq_key_action(action):
+                # The message may contain a key.
+                self._private_turn = True
+                response = handle_groq_key_action(
+                    action, arguments, self.provider_manager
+                )
+            elif is_security_action(action):
                 self._private_turn = True
                 response = handle_security_action(action, arguments)
             elif is_pc_action(action):
@@ -4617,24 +4628,6 @@ class VoiceAssistant:
                     level = max(0, min(100, current + (10 if arguments.get("direction") == "increase" else -10)))
                 level = set_humor_level(level)
                 response = f"My humor level is now {level} percent."
-            elif action == "list_groq_keys":
-                keys = self.provider_manager.get_groq_keys()
-                active = next((item["index"] + 1 for item in keys if item["active"]), None)
-                response = f"You have {len(keys)} Groq API keys. Active key: {active or 'none'}."
-            elif action == "select_groq_key":
-                index = int(arguments.get("index", 0))
-                self.provider_manager.select_groq_key(index)
-                response = (
-                    f"Groq API key {index + 1} is now active. "
-                    f"I am using {self.provider_manager.get_model()}."
-                )
-            elif action == "add_groq_key":
-                self.provider_manager.add_groq_key(str(arguments.get("key", "")))
-                response = "The Groq API key was added to the local key pool."
-            elif action == "remove_groq_key":
-                index = int(arguments.get("index", 0))
-                self.provider_manager.remove_groq_key(index)
-                response = f"Groq API key {index + 1} was removed."
             else:
                 response = None
 

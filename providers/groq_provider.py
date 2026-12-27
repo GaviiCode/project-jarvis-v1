@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-import os
-
-from dotenv import load_dotenv
+import groq
 from groq import Groq
 
-from providers.base_provider import BaseProvider
+from config.groq_keys import NORMAL, SPECIAL, mask_groq_key, pool as shared_pool
 from core.streaming.chunk import StreamChunk
-from config.groq_keys import get_active_index, get_groq_keys, set_active_index
+from providers.base_provider import BaseProvider
 
 
 class GroqProvider(BaseProvider):
+    """Answers with Groq, moving to the next key when one has run out.
+
+    Every request carries its own key and model, so a chat and a voice
+    request running at the same time can't disturb each other.
+    """
 
     # ============================================================
     # INITIALIZATION
@@ -19,222 +22,208 @@ class GroqProvider(BaseProvider):
     def __init__(
         self,
         model="openai/gpt-oss-20b",
-        power_model="openai/gpt-oss-120b",
-        power_key_index=2,
+        special_model="openai/gpt-oss-120b",
+        pool=None,
+        make_client=None,
     ):
 
-        load_dotenv()
-
-        self.api_keys = get_groq_keys()
-
-        if not self.api_keys:
-            raise ValueError(
-                "GROQ_API_KEY not found in .env"
-            )
-
-        self.standard_model = model
-        self.power_model = power_model
-        self.power_key_index = int(power_key_index)
         self.model = model
-        self.active_key_index = get_active_index(len(self.api_keys))
-        self._set_active_key(self.active_key_index, persist=False)
+        self.special_model = special_model
+        self.pool = pool or shared_pool
+        self._make_client = make_client or self._groq_client
+        self._clients = {}
+
+        if not self.pool.keys():
+            print(
+                "[GROQ] No API keys in .env, so Groq can't be used yet."
+            )
 
         print(
             "[GROQ] Provider initialized."
         )
 
+    @staticmethod
+    def _groq_client(key):
+        # Groq's own retries would only delay moving to the next key.
+        return Groq(api_key=key, max_retries=0)
+
+    def _client(self, key):
+        if key.value not in self._clients:
+            self._clients[key.value] = self._make_client(key.value)
+        return self._clients[key.value]
+
+    # ============================================================
+    # KEYS
+    # ============================================================
+
+    def model_for(self, group):
+        return self.special_model if group == SPECIAL else self.model
+
+    def _attempts(self, special):
+        """Yield (key, model) in the order they should be tried."""
+
+        for group in (SPECIAL, NORMAL) if special else (NORMAL,):
+            model = self.model_for(group)
+            for key in self.pool.candidates(group, model):
+                # Another request may have used it up in the meantime.
+                if not self.pool.rest_seconds(key, model):
+                    yield key, model
+
+    def _request(self, message, system_prompt, special, **options):
+        """Start a request with the first key that works.
+
+        Returns (response, key, model).
+        """
+
+        messages = [{"role": "user", "content": str(message).strip()}]
+
+        if system_prompt:
+            messages.insert(
+                0,
+                {"role": "system", "content": str(system_prompt).strip()},
+            )
+
+        last_error = None
+        failed_model = None
+
+        for key, model in self._attempts(special):
+
+            if model == failed_model:
+                continue
+
+            print(f"[GROQ] Using {key} / {model}")
+
+            try:
+
+                response = self._send(
+                    self._client(key),
+                    model=model,
+                    messages=messages,
+                    temperature=0.7,
+                    **options,
+                )
+
+            except Exception as error:
+
+                last_error = error
+
+                status = getattr(error, "status_code", None)
+
+                print(
+                    f"[GROQ] {key} failed: "
+                    f"{type(error).__name__} {status or ''}"
+                )
+
+                if self.pool.report_failure(key, model, error):
+                    continue
+
+                # The special model may be gone, or too small for this
+                # request. The everyday one can still answer.
+                if key.group == SPECIAL and status in (400, 404, 413):
+                    failed_model = model
+                    continue
+
+                raise
+
+            self._stay_with(key)
+
+            return response, key, model
+
+        if last_error is not None:
+            raise last_error
+
+        raise RuntimeError(
+            "No Groq API key can be used right now."
+        )
+
+    @staticmethod
+    def _send(client, **request):
+
+        try:
+            return client.chat.completions.create(**request)
+
+        except groq.APITimeoutError:
+            raise
+
+        except (groq.APIConnectionError, groq.InternalServerError):
+            # A hiccup, not a problem with the key.
+            return client.chat.completions.create(**request)
+
+    def _stay_with(self, key):
+
+        try:
+
+            if self.pool.active(key.group) != key:
+                self.pool.set_active(key)
+                print(f"[GROQ] Continuing with {key}.")
+
+        except OSError as error:
+            print(f"[GROQ] Could not remember the active key: {error}")
+
+    def list_key_status(self) -> list[dict]:
+
+        result = []
+
+        for index, key in enumerate(self.pool.keys()):
+            rest = self.pool.rest_seconds(key, self.model_for(key.group))
+            rejected = rest == float("inf")
+            result.append(
+                {
+                    "index": index,
+                    "key": mask_groq_key(key.value),
+                    "active": self.pool.active(key.group) == key,
+                    "group": key.group,
+                    "number": key.number,
+                    "resting_seconds": 0 if rejected else round(rest),
+                    "rejected": rejected,
+                }
+            )
+
+        return result
+
+    def _key_at(self, index):
+        keys = self.pool.keys()
+        if not 0 <= int(index) < len(keys):
+            raise ValueError("Groq key index is out of range.")
+        return keys[int(index)]
+
+    def add_key(self, key: str, group: str = NORMAL) -> int:
+        return self.pool.keys().index(self.pool.add(key, group))
+
+    def select_key(self, index: int) -> int:
+        self.pool.set_active(self._key_at(index))
+        return int(index)
+
+    def remove_key(self, index: int) -> None:
+        self.pool.remove(self._key_at(index))
+
     # ============================================================
     # NORMAL CHAT
     # ============================================================
-
-    def _set_active_key(self, index: int, persist: bool = True):
-        self.active_key_index = int(index) % len(self.api_keys)
-        self.model = (
-            self.power_model
-            if self.active_key_index == self.power_key_index
-            else self.standard_model
-        )
-        self.client = Groq(api_key=self.api_keys[self.active_key_index])
-        if persist:
-            set_active_index(self.active_key_index, len(self.api_keys))
-
-    @staticmethod
-    def _is_key_failure(error: Exception) -> bool:
-        text = str(error).lower()
-        return any(
-            phrase in text
-            for phrase in (
-                "401", "403", "429", "rate limit", "quota",
-                "invalid api key", "authentication", "unauthorized",
-                "expired", "too many requests",
-            )
-        )
-
-    def _rotate_key(self) -> bool:
-        if len(self.api_keys) <= 1:
-            return False
-        next_index = (self.active_key_index + 1) % len(self.api_keys)
-        if next_index == self.active_key_index:
-            return False
-        self._set_active_key(next_index)
-        print(f"[GROQ] Rotating to key {next_index + 1} after API failure.")
-        return True
-
-    def reload_keys(self):
-        current = self.api_keys[self.active_key_index] if self.api_keys else None
-        self.api_keys = get_groq_keys()
-        if not self.api_keys:
-            raise ValueError("At least one Groq API key is required.")
-        if current in self.api_keys:
-            index = self.api_keys.index(current)
-        else:
-            index = get_active_index(len(self.api_keys))
-        self._set_active_key(index)
-
-    def list_key_status(self) -> list[dict]:
-        from config.groq_keys import mask_groq_key
-        self.reload_keys()
-        return [
-            {
-                "index": index,
-                "key": mask_groq_key(key),
-                "active": index == self.active_key_index,
-            }
-            for index, key in enumerate(self.api_keys)
-        ]
-
-    def add_key(self, key: str) -> int:
-        from config.groq_keys import add_groq_key
-        index = add_groq_key(key)
-        self.reload_keys()
-        return index
-
-    def select_key(self, index: int) -> int:
-        index = int(index)
-        if not 0 <= index < len(self.api_keys):
-            raise ValueError("Groq key index is out of range.")
-        self._set_active_key(index)
-        return index
-
-    def remove_key(self, index: int) -> None:
-        from config.groq_keys import remove_groq_key
-        from config.groq_keys import get_groq_keys
-        remove_groq_key(index)
-        self.api_keys = get_groq_keys()
-        if not self.api_keys:
-            raise ValueError("At least one Groq API key is required.")
-        self._set_active_key(min(self.active_key_index, len(self.api_keys) - 1))
 
     def chat(
         self,
         message: str,
         system_prompt: str = None,
-    ) -> str:
-        attempts = len(self.api_keys)
-        for attempt in range(attempts):
-            try:
-                return self._chat_once(message, system_prompt)
-            except Exception as error:
-                print(f"[GROQ ERROR] {error}")
-                if not self._is_key_failure(error) or attempt >= attempts - 1:
-                    raise
-                self._rotate_key()
-        raise RuntimeError("No Groq API keys are available.")
-
-    def _chat_once(
-        self,
-        message: str,
-        system_prompt: str = None,
+        special: bool = False,
     ) -> str:
 
         if not message:
             return ""
 
-        try:
+        response, _, _ = self._request(
+            message,
+            system_prompt,
+            special,
+        )
 
-            print(
-                f"[GROQ] Model: "
-                f"{self.model}"
-            )
+        content = (
+            response.choices[0].message.content
+            if response.choices
+            else None
+        )
 
-            messages = []
-
-            # ----------------------------------------------------
-            # SYSTEM PROMPT
-            # ----------------------------------------------------
-
-            if system_prompt:
-
-                messages.append(
-                    {
-                        "role": "system",
-                        "content": str(
-                            system_prompt
-                        ).strip(),
-                    }
-                )
-
-            # ----------------------------------------------------
-            # USER MESSAGE
-            # ----------------------------------------------------
-
-            messages.append(
-                {
-                    "role": "user",
-                    "content": str(
-                        message
-                    ).strip(),
-                }
-            )
-
-            # ----------------------------------------------------
-            # REQUEST
-            # ----------------------------------------------------
-
-            response = (
-                self.client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    temperature=0.7,
-                )
-            )
-
-            # ----------------------------------------------------
-            # RESPONSE
-            # ----------------------------------------------------
-
-            if not response.choices:
-
-                return (
-                    "Groq returned "
-                    "an empty response."
-                )
-
-            content = (
-                response
-                .choices[0]
-                .message
-                .content
-            )
-
-            if content:
-
-                return str(
-                    content
-                )
-
-            return (
-                "Groq returned "
-                "an empty response."
-            )
-
-        except Exception as error:
-
-            print(
-                f"[GROQ ERROR] {error}"
-            )
-
-            raise
+        return str(content) if content else "Groq returned an empty response."
 
     # ============================================================
     # UNIVERSAL STREAMING
@@ -244,79 +233,22 @@ class GroqProvider(BaseProvider):
         self,
         message: str,
         system_prompt: str = None,
-    ):
-        attempts = len(self.api_keys)
-        for attempt in range(attempts):
-            emitted = False
-            try:
-                for chunk in self._stream_once(message, system_prompt):
-                    emitted = True
-                    yield chunk
-                return
-            except Exception as error:
-                print(f"[GROQ STREAM ERROR] {error}")
-                if emitted or not self._is_key_failure(error) or attempt >= attempts - 1:
-                    raise
-                self._rotate_key()
-
-    def _stream_once(
-        self,
-        message: str,
-        system_prompt: str = None,
+        special: bool = False,
     ):
 
         if not message:
             return
 
+        # Keys only change before the answer starts, so it is never
+        # repeated or stitched together from two models.
+        response_stream, key, model = self._request(
+            message,
+            system_prompt,
+            special,
+            stream=True,
+        )
+
         try:
-
-            print(
-                f"[GROQ] Streaming with model: "
-                f"{self.model}"
-            )
-
-            messages = []
-
-            # ----------------------------------------------------
-            # SYSTEM PROMPT
-            # ----------------------------------------------------
-
-            if system_prompt:
-
-                messages.append(
-                    {
-                        "role": "system",
-                        "content": str(
-                            system_prompt
-                        ).strip(),
-                    }
-                )
-
-            # ----------------------------------------------------
-            # USER MESSAGE
-            # ----------------------------------------------------
-
-            messages.append(
-                {
-                    "role": "user",
-                    "content": str(
-                        message
-                    ).strip(),
-                }
-            )
-
-            # ----------------------------------------------------
-            # START STREAM
-            # ----------------------------------------------------
-
-            response_stream = (
-                self.client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    temperature=0.7,
-                    stream=True,
-                )
-            )
 
             # ----------------------------------------------------
             # NATIVE DELTA STREAMING
@@ -362,7 +294,7 @@ class GroqProvider(BaseProvider):
                     text=text,
                     finished=False,
                     provider=self.get_name(),
-                    model=self.get_model(),
+                    model=model,
                 )
 
             # ----------------------------------------------------
@@ -373,14 +305,16 @@ class GroqProvider(BaseProvider):
                 text="",
                 finished=True,
                 provider=self.get_name(),
-                model=self.get_model(),
+                model=model,
             )
 
         except Exception as error:
 
+            self.pool.report_failure(key, model, error)
+
             print(
                 f"[GROQ STREAM ERROR] "
-                f"{error}"
+                f"{type(error).__name__}"
             )
 
             raise
@@ -444,8 +378,20 @@ class GroqProvider(BaseProvider):
                 "models..."
             )
 
+            keys = self.pool.candidates(
+                NORMAL,
+                self.model,
+            ) or self.pool.keys()
+
+            if not keys:
+                return [
+                    self.model
+                ]
+
             models = (
-                self.client.models.list()
+                self._client(
+                    keys[0]
+                ).models.list()
             )
 
             result = []

@@ -1384,7 +1384,7 @@ catch {
 }
 
 $envText = Get-Content -LiteralPath $envFile -Raw
-$hasCloudKey = $envText -match '(?m)^(GROQ_API_KEY\w*|GEMINI_API_KEY)=(?!your_)\S+'
+$hasCloudKey = $envText -match '(?m)^(GROQ_(API|SPECIAL)_KEY\w*|GEMINI_API_KEY)=(?!your_)\S+'
 
 if ($hasCloudKey) {
     OK "API key found in .env"

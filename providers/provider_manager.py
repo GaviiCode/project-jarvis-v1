@@ -8,6 +8,7 @@ from providers.gemini_provider import GeminiProvider
 from providers.groq_provider import GroqProvider
 from providers.ollama_provider import OllamaProvider
 from providers.model_manager import ModelManager
+from brain.task_router import TASKS, route
 
 
 class ProviderManager:
@@ -117,15 +118,15 @@ class ProviderManager:
                     "model",
                     "openai/gpt-oss-20b",
                 ),
-                power_model=self._get_config(
+                special_model=self._get_config(
                     "groq",
-                    "power_model",
-                    "openai/gpt-oss-120b",
-                ),
-                power_key_index=self._get_config(
-                    "groq",
-                    "power_key_index",
-                    2,
+                    "special_model",
+                    # The name older versions used.
+                    self._get_config(
+                        "groq",
+                        "power_model",
+                        "openai/gpt-oss-120b",
+                    ),
                 ),
             ),
 
@@ -145,6 +146,12 @@ class ProviderManager:
                 )
             ),
         }
+
+        self.special_tasks = self._get_config(
+            "groq",
+            "special_tasks",
+            TASKS,
+        )
 
         # --------------------------------------------------------
         # VALIDATE CONFIGURATION
@@ -551,6 +558,16 @@ class ProviderManager:
             self.fallback_provider
         )
 
+    def _options(self, provider, task):
+        """Special tasks use Groq's special keys; others have none."""
+
+        if task is None or provider is not self.providers["groq"]:
+            return {}
+
+        print(f"[PROVIDER] Special task: {task}")
+
+        return {"special": True}
+
     # ============================================================
     # NORMAL CHAT
     # ============================================================
@@ -573,6 +590,11 @@ class ProviderManager:
 
         if not message:
             return ""
+
+        message, task = route(
+            message,
+            self.special_tasks,
+        )
 
         system_prompt = (
             self.build_system_prompt(
@@ -599,6 +621,7 @@ class ProviderManager:
             return provider.chat(
                 message,
                 system_prompt=system_prompt,
+                **self._options(provider, task),
             )
 
         # --------------------------------------------------------
@@ -622,6 +645,7 @@ class ProviderManager:
             return provider.chat(
                 message,
                 system_prompt=system_prompt,
+                **self._options(provider, task),
             )
 
         except Exception as primary_error:
@@ -659,6 +683,7 @@ class ProviderManager:
             return provider.chat(
                 message,
                 system_prompt=system_prompt,
+                **self._options(provider, task),
             )
 
         except Exception as fallback_error:
@@ -695,6 +720,11 @@ class ProviderManager:
         if not message:
             return
 
+        message, task = route(
+            message,
+            self.special_tasks,
+        )
+
         system_prompt = (
             self.build_system_prompt(
                 memory_context=memory_context
@@ -722,6 +752,7 @@ class ProviderManager:
                 for chunk in provider.stream(
                     message,
                     system_prompt=system_prompt,
+                    **self._options(provider, task),
                 ):
 
                     yield chunk
@@ -758,6 +789,7 @@ class ProviderManager:
             for chunk in provider.stream(
                 message,
                 system_prompt=system_prompt,
+                **self._options(provider, task),
             ):
 
                 yield chunk
@@ -799,6 +831,7 @@ class ProviderManager:
             for chunk in provider.stream(
                 message,
                 system_prompt=system_prompt,
+                **self._options(provider, task),
             ):
 
                 yield chunk
@@ -826,9 +859,9 @@ class ProviderManager:
             raise ValueError("Groq provider is not available.")
         return provider.list_key_status()
 
-    def add_groq_key(self, key: str):
+    def add_groq_key(self, key: str, group: str = "normal"):
         provider = self.providers["groq"]
-        return provider.add_key(key)
+        return provider.add_key(key, group)
 
     def select_groq_key(self, index: int):
         provider = self.providers["groq"]
