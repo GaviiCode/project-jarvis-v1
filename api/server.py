@@ -464,6 +464,8 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
             )
 
         if is_pc_action(entities.get("action")):
+            if not local and entities.get("fallback"):
+                return None  # Control mode is only for the local app; elsewhere this is chat.
             if not local:
                 return PageReply("Only the JARVIS app on this PC can do that.")
             return PageReply(

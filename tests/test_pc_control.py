@@ -405,3 +405,219 @@ def test_only_the_local_app_can_control_the_pc():
     assert allowed(host="localhost:8000")
     assert not allowed(host="evil.com", origin="http://localhost:8080")
     assert not allowed(host="127.0.0.1:8000", origin="https://evil.com")
+
+# ---- cursor, scrolling, windows, dragging -------------------------
+
+
+def test_moving_the_cursor_and_scrolling_need_no_question():
+    observation = seen(element("Delete"))
+    assert judge({"action": "move", "element": 1}, observation) == "allow"
+    assert judge({"action": "scroll", "direction": "left", "amount": "lot"}, observation) == "allow"
+    secure = seen(element("Bold"), win=window("Windows Security"))
+    assert judge({"action": "move", "element": 1}, secure) == "block"
+
+
+def test_closing_asks_unless_the_owner_said_so():
+    close = {"action": "window", "change": "close", "risky": False}
+    assert safety.check(close, seen()).decision == "ask"
+    assert safety.check(close, seen(), "close everything").decision == "ask"
+    assert safety.check(close, seen(), direct=True).decision == "allow"
+    assert judge({"action": "window", "change": "minimize"}, seen()) == "allow"
+    desktop = Window(1, "Program Manager", "explorer.exe", "Progman", AREA)
+    assert safety.check(close, seen(win=desktop), direct=True).decision == "block"
+
+
+@pytest.mark.parametrize("name, goal, hidden, decision", [
+    ("Holiday.jpg", "", False, "allow"), ("Holiday.jpg", "", True, "ask"),
+    ("bill.pdf", "open bill", True, "ask"), ("bill.pdf.exe", "open bill.pdf.exe", False, "ask"),
+    ("Budget", "open the budget", True, "allow"), ("Budget", "open the newest file", True, "ask"),
+    ("Setup", "double click setup", True, "ask"), ("tool.exe", "tool.exe", False, "ask"),
+    ("run.bat", "", False, "ask"), ("Delete", "delete", False, "ask"), ("Pay now", "pay now", False, "block"),
+])
+def test_double_click(name, goal, hidden, decision, monkeypatch):
+    monkeypatch.setattr(safety, "_extensions_hidden", lambda: hidden)
+    step = {"action": "double_click", "element": 1, "risky": False}
+    assert safety.check(step, seen(element(name, "list item")), goal).decision == decision
+
+
+def test_dragging():
+    drag = {"action": "drag", "x": 75, "y": 120, "to_x": 275, "to_y": 120, "risky": False}
+
+    def result(first, second, process="paint.exe", goal=""):
+        items = [element(first), element(second, number=2, rect=(500, 100, 600, 140))]
+        return safety.check(drag, seen(*items, win=window("x", process)), goal).decision
+
+    assert result("Card one", "Column two") == "allow"
+    assert result("Card one", "Recycle Bin", goal="drag card one to recycle bin") == "ask"
+    assert result("Card one", "Delete") == "ask"
+    assert result("Notes", "Archive", "explorer.exe") == "ask"
+    assert result("Notes", "Archive", "explorer.exe", "drag notes to archive") == "allow"
+    assert result("a", "b", "cmd.exe") == "block"
+    assert result("Volume", "Track", "systemsettings.exe") == "ask"
+    assert safety.check(drag, seen(element("Card one"))).decision == "ask"
+
+
+def test_paste_only_when_asked_and_never_into_private_fields():
+    paste = {"action": "press", "keys": "ctrl+v", "risky": False}
+    body, secret = seen(focused=element("Body", "document")), seen(focused=element("Password", "field"))
+    assert safety.check(paste, body, direct=True).decision == "allow"
+    assert safety.check(paste, body).decision == "ask"
+    assert safety.check(paste, secret, direct=True).decision == "block"
+
+
+@pytest.mark.parametrize("reply", [
+    {"action": "window", "risky": False}, {"action": "window", "change": "explode"},
+    {"action": "scroll", "direction": "sideways"}, {"action": "scroll", "amount": ["lot"]},
+])
+def test_unknown_choices_are_refused(reply):
+    with pytest.raises(VisionProblem):
+        gemini_vision.parse_step(json.dumps(reply))
+
+
+def test_the_model_cannot_give_raw_pixels():
+    assert "at" not in gemini_vision.parse_step('{"action": "click", "at": [5, 5], "risky": false}')
+
+
+def test_only_the_desktop_showing():
+    desktop = Window(1, "Program Manager", "explorer.exe", "Progman", AREA)
+    assert screen.target_window([desktop]) is desktop
+    assert screen.target_window([desktop, window(handle=2)]).handle == 2
+
+
+def test_scroll_wheel(monkeypatch):
+    sent = []
+    monkeypatch.setattr(actions, "_mouse", lambda flags, data=0: (flags, data))
+    monkeypatch.setattr(actions, "_send", lambda *events: sent.extend(events))
+    monkeypatch.setattr(actions, "_move", lambda point: None)
+    monkeypatch.setattr(actions.time, "sleep", lambda seconds: None)
+    for step in ({}, {"direction": "right", "amount": "little"}, {"direction": "left", "amount": "lot"}):
+        actions.perform({"action": "scroll", **step}, seen(), lambda *a: None)
+    assert sent == [(0x0800, -480), (0x1000, 240), (0x1000, -1440)]
+
+    def stop(point=None):
+        if point:
+            raise actions.Stopped
+
+    with pytest.raises(actions.Stopped):
+        actions.perform({"action": "scroll", "amount": "end"}, seen(), stop)
+    assert len(sent) == 3
+
+
+def test_cursor_and_window_commands(pc, monkeypatch):
+    monkeypatch.setattr(actions, "cursor", lambda: (100, 100))
+    pc.move_cursor("left")
+    pc.move_cursor("top right")
+    pc.move_cursor("middle")
+    assert [step["at"] for step in pc.performed] == [(0, 100), (1900, 50), (1000, 500)]
+    assert pc.change_window("close") == "Done."
+    monkeypatch.setattr(actions, "find_window", lambda name, whole_words=False: None)
+    assert "can't find" in pc.change_window("close", "paint")
+    pc.view = seen(element("Send"))
+    monkeypatch.setattr(actions, "cursor", lambda: (150, 120))
+    assert "'Send'" in pc.click_here("click")
+    pc.view = seen(element("Save"))
+    assert pc.click_named("save", "move") == "Pointing at Save."
+
+
+# ---- control mode and carrying on ---------------------------------
+
+
+@pytest.fixture
+def control(monkeypatch):
+    monkeypatch.setattr(commands, "is_enabled", lambda: True)
+    monkeypatch.setattr(agent_module, "is_enabled", lambda: True)
+    monkeypatch.setattr(commands.agent, "_control_until", None)
+    return commands.agent
+
+
+def test_control_mode_takes_only_what_nothing_else_wanted(control):
+    parser = IntentParser()
+    assert parser.parse("fill in this form").intent == "chat"
+    assert "I have control" in commands.handle_pc_action("pc_control", {"goal": ""})
+    for text in ("fill in this form", "can you save this file please", "do this for me"):
+        assert parser.parse(text).entities["action"] == "pc_task", text
+    for text in ("thanks", "okay", "why is the sky blue", "go to sleep", "tell me a joke", "do you like tea",
+                 "my name is Sam", "I think that's great", "what's the time"):
+        assert parser.parse(text).intent == "chat", text
+    assert parser.parse("switch to gemini").intent == "switch_provider"
+    assert parser.parse("open notepad").entities["action"] == "launch_application"
+    commands.handle_pc_action("pc_release")
+    assert parser.parse("fill in this form").intent == "chat"
+
+
+def test_control_mode_ends_when_idle_or_switched_off(control, monkeypatch):
+    control.take_control()
+    assert control.in_control()
+    control._control_until = time.monotonic() - 1
+    assert not control.in_control()
+    control.take_control()
+    monkeypatch.setattr(agent_module, "is_enabled", lambda: False)
+    assert not control.in_control()
+    control.release_control()
+    assert "PC control is off" in control.take_control()
+    assert control._control_until is None
+
+
+def test_stop_keeps_control_mode(pc):
+    pc.take_control()
+    pc.stop()
+    assert pc.in_control()
+
+
+def test_control_mode_is_only_for_the_local_app(control, monkeypatch):
+    from api import server
+
+    control.take_control()
+    monkeypatch.setattr(server, "handle_pc_action", lambda *a: "did it")
+    assert server.handle_text_local_command("fill in this form", local=True) == "did it"
+    assert server.handle_text_local_command("fill in this form") is None
+    assert "Only the JARVIS app" in server.handle_text_local_command("scroll down")
+
+
+def test_continue_after_running_out_of_steps(pc, monkeypatch):
+    pc.steps = [{"action": "scroll"}]
+    assert "say 'continue'" in pc.start("long job")
+    monkeypatch.setattr(commands, "agent", pc)
+    assert commands.parse_command("continue")["action"] == "pc_continue"
+    pc.steps = [CLICK, DONE]
+    assert pc.resume() == "All set."
+    assert not pc.can_continue() and commands.parse_command("continue") is None
+    pc.steps = [{"action": "ask_user", "message": "Sign in first."}]
+    assert pc.start("x") == "Sign in first. Then say 'continue'."
+    pc.stop()
+    assert not pc.can_continue()
+
+
+@pytest.mark.parametrize("text, action, arguments", [
+    ("move the mouse to the save button", "click", {"name": "save", "kind": "move"}),
+    ("move the cursor to the top right corner of the screen", "move", {"place": "top right"}),
+    ("double click the recycle bin", "click", {"name": "recycle bin", "kind": "double_click"}),
+    ("right click", "click_here", {"kind": "right_click"}),
+    ("scroll to the top", "scroll", {"direction": "up", "amount": "end"}),
+    ("scroll left a bit", "scroll", {"direction": "left", "amount": "little"}),
+    ("close this window", "window", {"change": "close", "name": ""}),
+    ("minimise it", "window", {"change": "minimize", "name": ""}),
+    ("close Notepad", "window", {"change": "close", "name": "Notepad"}),
+    ("switch to Notepad", "switch", {"name": "Notepad"}),
+    ("select all the text and copy it", "press", {"keys": ["ctrl+a", "ctrl+c"]}),
+    ("go to the downloads folder and open the newest file", "task",
+     {"goal": "go to the downloads folder and open the newest file"}),
+    ("take control of my computer and open paint", "control", {"goal": "open paint"}),
+    ("release control", "release", {}),
+])
+def test_new_phrases(text, action, arguments, control, monkeypatch):
+    monkeypatch.setattr(actions, "find_window", lambda name, whole_words=False: name == "Notepad" or None)
+    entities = IntentParser().parse(text).entities
+    assert (entities["action"], entities["arguments"]) == (f"pc_{action}", arguments)
+
+
+@pytest.mark.parametrize("text", ["close the tab", "close it", "switch to chess", "switch to gemini", "continue"])
+def test_near_misses(text, control, monkeypatch):
+    monkeypatch.setattr(actions, "find_window", lambda name, whole_words=False: "chess" not in name or None)
+    assert commands.parse_command(text) is None
+
+
+def test_whole_word_window_names(monkeypatch):
+    monkeypatch.setattr(screen, "open_windows", lambda: [window()])
+    assert actions.find_window("note") and actions.find_window("notepad", whole_words=True)
+    assert actions.find_window("note", whole_words=True) is None

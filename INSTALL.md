@@ -106,11 +106,19 @@ Seeing and controlling the PC
 This is off until you say or type "enable PC control". It needs `GEMINI_API_KEY`.
 
 - See: "what's on my screen", "read this error".
-- One action: "click Save", "type hello", "scroll down", "press ctrl s".
+- One action: "click Save", "double click Report", "type hello", "press ctrl s", "copy this".
+- Cursor: "move the mouse to Save", "move the cursor to the top right", then "click".
+- Scroll: "scroll down a lot", "scroll left", "scroll to the bottom".
+- Windows: "switch to Chrome", "minimize this window", "close Notepad".
 - A task: "on my PC, open Notepad and write a shopping list".
+- Control mode: say "take control", and anything that isn't another JARVIS command or
+  ordinary conversation becomes a PC task, such as "fill in this form". It ends when you
+  say "release control", or after five minutes without a PC command.
+- If a task stops halfway, say "continue" within five minutes.
 - Stop: say "stop", press Ctrl+Alt+Q, or move the mouse.
 
-JARVIS asks before sending, deleting, installing, closing and similar steps. It
+JARVIS asks before sending, deleting, installing and similar steps, before opening
+programs by double-click, and before closing a window you didn't ask to close. It
 won't enter passwords or card details, complete payments, or type into terminals.
 
 During a task, pictures of the screen go to Google Gemini. On the free plan Google
@@ -208,6 +216,8 @@ Examples:
 `Jarvis, remind me in an hour to call Mum`
 
 `Remind me tomorrow at 9 am to send the report`
+
+`Remind me to call Mum at 5 pm` or `Remind me to pay rent on Friday morning`
 
 `Remind me on 2026-12-31 at 18:00 to review the year`
 

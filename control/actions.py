@@ -24,7 +24,9 @@ _EXTENDED = {0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28}
 
 _LEFT = (0x0002, 0x0004)
 _RIGHT = (0x0008, 0x0010)
-_WHEEL = 0x0800
+_WHEEL, _WHEEL_SIDEWAYS = 0x0800, 0x1000
+_SCROLL_AMOUNTS = {"little": 240, "normal": 480, "lot": 1440}
+_SHOW_WINDOW = {"minimize": 6, "maximize": 3, "restore": 9}
 
 
 class Stopped(RuntimeError):
@@ -104,13 +106,17 @@ def activate(window: Window) -> None:
     raise ScreenProblem(f"I couldn't switch to {window.title or 'that window'}. Click on it and try again.")
 
 
-def find_window(name: str) -> Window | None:
+def find_window(name: str, whole_words: bool = False) -> Window | None:
+    """The front window with this name in its title. ``whole_words`` keeps
+    "note" from meaning Notepad."""
+
     wanted = " ".join(re.sub(r"[^\w]+", " ", name.lower()).split())
     if not wanted:
         return None
     for window in screen.open_windows():
         title = " ".join(re.sub(r"[^\w]+", " ", window.title.lower()).split())
-        if title and wanted in title and not screen.is_own_window(window) and not screen.is_private(window):
+        found = f" {wanted} " in f" {title} " if whole_words else wanted in title
+        if title and found and not screen.is_own_window(window) and not screen.is_private(window):
             return window
     return None
 
@@ -147,17 +153,53 @@ def press(keys: str) -> None:
         _send(*(_key(code, True) for code in reversed(codes)))
 
 
-def perform(step: dict, observation: Observation, check_stop: Callable[[], None]) -> str:
+def _scroll(step: dict, observation: Observation, check_stop: Callable[..., None]) -> None:
+    left, top, right, bottom = observation.window.rect
+    area = observation.area
+    element = element_of(step, observation) if "element" in step else None
+    point = (element.center if element else point_of(step, observation)) or (
+        (max(left, area[0]) + min(right, area[2])) // 2, (max(top, area[1]) + min(bottom, area[3])) // 2
+    )
+    direction = step.get("direction", "down")
+    wheel = _WHEEL_SIDEWAYS if direction in ("left", "right") else _WHEEL
+    sign = 1 if direction in ("up", "right") else -1
+    _move(point)
+    if step.get("amount") != "end":
+        _send(_mouse(wheel, sign * _SCROLL_AMOUNTS[step.get("amount", "normal")]))
+        return
+    for _ in range(40):
+        check_stop(point)
+        _send(_mouse(wheel, sign * 1200))
+        time.sleep(0.03)
+
+
+def _change_window(window: Window, change: str) -> str:
+    """Close is the same request as the X button, so apps can offer to save."""
+
+    user32 = screen._user32()
+    hwnd = wintypes.HWND(window.handle)
+    if change == "close":
+        sent = user32.PostMessageW(hwnd, 0x0010, 0, 0)
+    else:
+        sent = user32.ShowWindowAsync(hwnd, _SHOW_WINDOW[change])
+    if not sent:
+        raise ScreenProblem("Windows blocked me there. That app may be running as administrator.")
+    return "asked it to close" if change == "close" else f"{change}d"
+
+
+def perform(step: dict, observation: Observation, check_stop: Callable[..., None]) -> str:
     """Carry out one step that has already been checked. Returns what happened."""
 
     action = step["action"]
     check_stop()
-    if action in ("click", "double_click", "right_click"):
+    if action in ("click", "double_click", "right_click", "move"):
         element = element_of(step, observation) if "element" in step else None
         point = element.center if element else point_of(step, observation)
         if point is None:
-            raise ScreenProblem("I couldn't tell where to click.")
+            raise ScreenProblem(f"I couldn't tell where to {'move' if action == 'move' else 'click'}.")
         _move(point)
+        if action == "move":
+            return "moved"
         down, up = _RIGHT if action == "right_click" else _LEFT
         for _ in range(2 if action == "double_click" else 1):
             _send(_mouse(down), _mouse(up))
@@ -183,14 +225,10 @@ def perform(step: dict, observation: Observation, check_stop: Callable[[], None]
         press(step["keys"])
         return "pressed"
     if action == "scroll":
-        left, top, right, bottom = observation.window.rect
-        area = observation.area
-        point = point_of(step, observation) or (
-            (max(left, area[0]) + min(right, area[2])) // 2, (max(top, area[1]) + min(bottom, area[3])) // 2
-        )
-        _move(point)
-        _send(_mouse(_WHEEL, -480 if step.get("direction", "down") == "down" else 480))
+        _scroll(step, observation, check_stop)
         return "scrolled"
+    if action == "window":
+        return _change_window(observation.window, step["change"])
     if action == "wait":
         time.sleep(1.5)
         return "waited"

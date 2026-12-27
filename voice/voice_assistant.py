@@ -1126,6 +1126,11 @@ class VoiceAssistant:
 
     def create_reminder(self, due_at, message, email=False):
         from datetime import datetime
+        if not due_at:
+            return (
+                "I haven't set that reminder, because I couldn't tell when. "
+                "Say it again with a time, like 'remind me at 5 pm to call mum'."
+            )
         reminder = self.reminder_scheduler.add(
             datetime.fromisoformat(due_at),
             message,

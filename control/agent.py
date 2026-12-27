@@ -23,17 +23,22 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 STATE_PATH = DATA_DIR / "pc_control.json"
 LOG_PATH = DATA_DIR / "pc_control.log"
 
-MAX_STEPS = 25
-MAX_SECONDS = 180
+MAX_STEPS = 40
+MAX_SECONDS = 300
 CONFIRM_SECONDS = 60
 MOUSE_SLACK = 40
 SETTLE_SECONDS = 0.8
+CONTROL_IDLE_SECONDS = 300
+RESUME_SECONDS = 300
+NUDGE_PIXELS = 150
 
 OFF_MESSAGE = (
     "PC control is off. When it's on, I send pictures of your screen to Google's Gemini during a task, "
     "and its free plan may use them to improve Google's products. Say 'enable PC control' to turn it on."
 )
 STOPPED_MESSAGE = "Okay, I stopped."
+
+_CLICKED = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked", "move": "Pointing at"}
 
 
 def is_enabled() -> bool:
@@ -104,6 +109,8 @@ class Agent:
         self._pending_lock = threading.Lock()
         self._cursor: tuple[int, int] | None = None
         self._should_stop: Callable[[], bool] | None = None
+        self._control_until: float | None = None
+        self._unfinished: tuple[_Task, float] | None = None
 
     # ---- state -------------------------------------------------
 
@@ -113,6 +120,32 @@ class Agent:
     def has_pending(self) -> bool:
         with self._pending_lock:
             return self._pending is not None and time.monotonic() < self._pending.until
+
+    def in_control(self) -> bool:
+        """True while anything that isn't another command counts as a PC task."""
+
+        return self._control_until is not None and is_enabled() and (
+            self.is_running() or time.monotonic() < self._control_until
+        )
+
+    def take_control(self) -> str:
+        if not is_enabled():
+            return OFF_MESSAGE
+        self._control_until = time.monotonic() + CONTROL_IDLE_SECONDS
+        return "I have control. Tell me what to do on your PC, and say 'release control' when you're done."
+
+    def release_control(self) -> str:
+        had_control = self.in_control()
+        self._control_until = None
+        self._unfinished = None
+        self.stop()
+        return "Okay, I've let go of your PC." if had_control else "I wasn't in control of your PC."
+
+    def can_continue(self) -> bool:
+        return self._unfinished is not None and time.monotonic() < self._unfinished[1]
+
+    def _keep(self, task: _Task) -> None:
+        self._unfinished = (task, time.monotonic() + RESUME_SECONDS)
 
     def forget_question(self) -> None:
         """Drop an unanswered question, so a later "yes" can't mean this one."""
@@ -126,17 +159,21 @@ class Agent:
 
     def stop(self) -> str:
         had_question = self._take_pending() is not None
+        self._unfinished = None
         if self.is_running():
             self._stop.set()
             return STOPPED_MESSAGE
         return STOPPED_MESSAGE if had_question else "I'm not doing anything on your PC."
 
-    def _check_stop(self) -> None:
+    def _check_stop(self, expected: tuple[int, int] | None = None) -> None:
+        """``expected`` is where a step in progress has just put the cursor."""
+
         if self._stop.is_set() or (self._should_stop and self._should_stop()):
             raise Stopped
-        if self._cursor is not None:
+        expected = expected or self._cursor
+        if expected is not None:
             x, y = actions.cursor()
-            if abs(x - self._cursor[0]) > MOUSE_SLACK or abs(y - self._cursor[1]) > MOUSE_SLACK:
+            if abs(x - expected[0]) > MOUSE_SLACK or abs(y - expected[1]) > MOUSE_SLACK:
                 raise Stopped
 
     def _watch_hotkey(self, finished: threading.Event) -> None:
@@ -173,6 +210,8 @@ class Agent:
         finally:
             finished.set()
             self._should_stop = None
+            if self._control_until is not None:
+                self._control_until = max(self._control_until, time.monotonic() + CONTROL_IDLE_SECONDS)
             self._busy.release()
 
     def look(self, question: str, should_stop=None) -> str:
@@ -189,22 +228,87 @@ class Agent:
 
     def start(self, goal: str, should_stop=None) -> str:
         self._take_pending()
+        self._unfinished = None
         return self._run(lambda: self._continue(_Task(goal)), should_stop)
 
-    def single(self, step: dict, should_stop=None) -> str:
-        """One action the user named exactly, such as 'press ctrl s'."""
+    def resume(self, should_stop=None) -> str:
+        """Carry on with a task that ran out of steps or needed the user."""
+
+        if not self.can_continue():
+            return "There is nothing to continue."
+        self._take_pending()
+        (task, _), self._unfinished = self._unfinished, None
+        task.steps_left, task.seconds_left, task.recent = MAX_STEPS, MAX_SECONDS, []
+        return self._run(lambda: self._continue(task), should_stop)
+
+    def single(self, *steps: dict, should_stop=None) -> str:
+        """Exactly what the user named, such as 'press ctrl s'."""
 
         self._take_pending()
-        step = {"risky": False, **step}
 
         def work():
+            for step in steps:
+                observation = elements.observe(picture=False)
+                reply = self._take_step(_Task("", single=True), {"risky": False, **step}, observation)
+                if reply:
+                    return reply
+            return "Done."
+
+        return self._run(work, should_stop)
+
+    def click_here(self, action: str, should_stop=None) -> str:
+        """Click wherever the user has put the cursor."""
+
+        self._take_pending()
+
+        def work():
+            step = {"action": action, "at": actions.cursor(), "risky": False}
             observation = elements.observe(picture=False)
             return self._take_step(_Task("", single=True), step, observation) or "Done."
 
         return self._run(work, should_stop)
 
-    def click_named(self, name: str, should_stop=None) -> str:
-        """Click a control by name. Falls back to looking for it in the picture."""
+    def move_cursor(self, place: str, should_stop=None) -> str:
+        """Nudge the cursor ('left'), or send it to a part of the screen ('top right')."""
+
+        self._take_pending()
+
+        def work():
+            observation = elements.observe(picture=False)
+            left, top, right, bottom = observation.area
+            words = place.split()
+            if len(words) == 1 and words[0] in ("left", "right", "up", "down"):
+                x, y = actions.cursor()
+                x += {"left": -NUDGE_PIXELS, "right": NUDGE_PIXELS}.get(words[0], 0)
+                y += {"up": -NUDGE_PIXELS, "down": NUDGE_PIXELS}.get(words[0], 0)
+            else:
+                across = 5 if "left" in words else 95 if "right" in words else 50
+                down = 5 if "top" in words else 95 if "bottom" in words else 50
+                x = left + (right - left) * across // 100
+                y = top + (bottom - top) * down // 100
+            at = (min(max(x, left), right - 1), min(max(y, top), bottom - 1))
+            step = {"action": "move", "at": at, "risky": False}
+            return self._take_step(_Task("", single=True), step, observation) or "Done."
+
+        return self._run(work, should_stop)
+
+    def change_window(self, change: str, name: str = "", should_stop=None) -> str:
+        """Close, minimize, maximize or restore the window in use, or a named one."""
+
+        self._take_pending()
+
+        def work():
+            window = actions.find_window(name, whole_words=True) if name else None
+            if name and window is None:
+                return f"I can't find an open window called {name}."
+            observation = elements.observe(window, picture=False)
+            step = {"action": "window", "change": change, "risky": False}
+            return self._take_step(_Task("", single=True), step, observation) or "Done."
+
+        return self._run(work, should_stop)
+
+    def click_named(self, name: str, action: str = "click", should_stop=None) -> str:
+        """Use a control by name. Falls back to looking for it in the picture."""
 
         self._take_pending()
 
@@ -217,9 +321,13 @@ class Agent:
                 names = ", ".join(dict.fromkeys(item.name for item in matches[:4]))
                 return f"I can see {len(matches)} matches: {names}. Which one? Say more of its name or where it is."
             if not matches:
-                return self._continue(_Task(f"Click '{name}' once, then you are done.", steps_left=3))
-            step = {"action": "click", "element": matches[0].number, "risky": False}
-            return self._take_step(_Task("", single=True), step, observation) or f"Clicked {matches[0].name}."
+                wish = (f"Move the cursor to '{name}' without clicking" if action == "move"
+                        else f"{action.replace('_', '-').capitalize()} '{name}' once")
+                return self._continue(_Task(f"{wish}, then you are done.", steps_left=3))
+            step = {"action": action, "element": matches[0].number, "risky": False}
+            return self._take_step(_Task(name, single=True), step, observation) or (
+                f"{_CLICKED[action]} {matches[0].name}."
+            )
 
         return self._run(work, should_stop)
 
@@ -237,7 +345,7 @@ class Agent:
                 match = next((item for item in observation.elements if _same(item, pending.target)), None)
                 changed = changed or match is None
                 if match:
-                    for key in ("element", "x", "y"):
+                    for key in ("element", "x", "y", "at"):
                         step.pop(key, None)
                     step["element"] = match.number
             if step["action"] in ("type", "press"):
@@ -245,7 +353,7 @@ class Agent:
             if changed:
                 _log(step["action"], pending.window.process, "dropped, screen changed")
                 return "The screen changed since I asked, so I didn't do it. Please ask me again."
-            verdict = safety.check(step, observation)
+            verdict = safety.check(step, observation, pending.task.goal, pending.task.single)
             if verdict.decision == safety.BLOCK:
                 return verdict.reason
             self._do(pending.task, step, observation)
@@ -264,7 +372,8 @@ class Agent:
         try:
             while task.steps_left > 0:
                 if time.monotonic() - started > task.seconds_left:
-                    return "That was taking too long, so I stopped."
+                    self._keep(task)
+                    return "That was taking too long, so I stopped. Say 'continue' to let me carry on."
                 task.steps_left -= 1
                 self._check_stop()
                 observation = elements.observe()
@@ -274,7 +383,8 @@ class Agent:
                 if step["action"] == "done":
                     return step.get("message") or "Done."
                 if step["action"] == "ask_user":
-                    return f"{step.get('message') or 'I need your help with the next part.'} Then ask me again."
+                    self._keep(task)
+                    return f"{step.get('message') or 'I need your help with the next part.'} Then say 'continue'."
                 signature = json.dumps(step, sort_keys=True) + observation.window.title
                 task.recent = (task.recent + [signature])[-3:]
                 if step["action"] not in ("scroll", "wait") and task.recent.count(signature) == 3:
@@ -282,21 +392,22 @@ class Agent:
                 question = self._take_step(task, step, observation)
                 if question:
                     return question
-            return "I ran out of steps before finishing. Check how far I got, then ask me to continue."
+            self._keep(task)
+            return "I ran out of steps before finishing. Check how far I got, then say 'continue'."
         finally:
             task.seconds_left -= time.monotonic() - started
 
     def _take_step(self, task: _Task, step: dict, observation: Observation) -> str | None:
         """Do a step, or return the question or refusal to say instead."""
 
-        if step["action"] in ("click", "double_click", "right_click", "drag", "type", "press", "scroll"):
+        if step["action"] in ("click", "double_click", "right_click", "drag", "type", "press", "scroll", "move"):
             actions.activate(observation.window)
             # Judge typing by the field that is selected at this moment.
             observation = replace(observation, focused=elements.read_focus())
             if "element" in step and observation.element(step["element"]) is None:
                 task.done.append(f"control {step['element']} does not exist; choose again")
                 return "I can't find that button any more." if task.single else None
-        verdict = safety.check(step, observation)
+        verdict = safety.check(step, observation, task.goal, task.single)
         if verdict.decision == safety.BLOCK:
             _log(step["action"], observation.window.process, "refused")
             return verdict.reason

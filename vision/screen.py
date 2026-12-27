@@ -143,9 +143,11 @@ def is_private(window: Window) -> bool:
 
 
 def target_window(windows: list[Window] | None = None) -> Window | None:
-    """The window the user means: the front one that isn't JARVIS or the desktop."""
+    """The window the user means: the front one that isn't JARVIS. When there
+    is none, the desktop itself."""
 
-    for window in open_windows() if windows is None else windows:
+    windows = open_windows() if windows is None else windows
+    for window in windows:
         if (
             window.title
             and window.class_name not in {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"}
@@ -153,7 +155,7 @@ def target_window(windows: list[Window] | None = None) -> Window | None:
             and not is_own_window(window)
         ):
             return window
-    return None
+    return next((window for window in windows if window.class_name == "Progman"), None)
 
 
 def monitor_rect(window: Window | None) -> Rect:

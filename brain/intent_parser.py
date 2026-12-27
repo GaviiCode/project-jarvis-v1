@@ -4,7 +4,7 @@ import re
 from brain.models import Intent
 from automation.browser import is_known_site, site_key
 from automation.browser_control import controller as browser_controller
-from automation.reminders import parse_due_time
+from automation.reminders import WHEN, parse_due_time, tidy_time_words
 from automation.web_phrases import (
     has_web_words,
     is_idiom,
@@ -16,6 +16,7 @@ from automation.web_phrases import (
 )
 from control.agent import agent as pc_agent
 from control.commands import parse_command as parse_pc_command
+from control.commands import parse_in_control
 from security.commands import parse_command as parse_security_command
 from dataclasses import dataclass
 from datetime import datetime
@@ -249,6 +250,14 @@ class IntentParser:
 
         if intent:
             return intent
+
+        # ----------------------------------------------------
+        # Control mode: what nothing above wanted is a PC task
+        # ----------------------------------------------------
+
+        command = parse_in_control(original)
+        if command:
+            return Intent(intent="local_action", entities=command, confidence=0.8)
 
         # ----------------------------------------------------
         # General chat
@@ -1424,31 +1433,46 @@ class IntentParser:
                 confidence=0.98,
             )
 
-        match = re.match(
-            r"^(?:please\s+)?(?:remind me|set (?:a )?reminder)\s+"
-            r"(?P<when>in\s+(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
-            r"(?:minutes?|hours?|days?|weeks?)|"
-            r"tomorrow(?:\s+at\s+[^\s]+(?:\s*(?:am|pm))?)?|"
-            r"today\s+at\s+[^\s]+(?:\s*(?:am|pm))?|"
-            r"on\s+.+?\s+at\s+[^\s]+(?:\s*(?:am|pm))?|"
-            r"at\s+[^\s]+(?:\s*(?:am|pm))?)"
-            r"(?:\s+to\s+|\s+)(?P<message>.+?)\s*$",
-            text,
-            re.IGNORECASE,
+        asked = re.match(
+            r"^(?:(?:can|could|will|would) you )?(?:please )?"
+            r"(?P<verb>remind me|(?:set|create|add|make)(?: me)?(?: an?)? reminder)\b(?: please)?,? ?(?P<rest>.*)$",
+            tidy_time_words(text).rstrip(" .!?"),
         )
-        if not match:
+        if not asked:
             return None
+        said = asked.group("rest")
+        rest = re.sub(r",? (?:and )?(?:email|mail) me(?: too| as well)?$", "", said)
+        rest = re.sub(r",? (?:only|just) (?:on |with |as )?(?:a |the |my )?(?:desktop|pc)(?: notifications?)?$", "", rest)
+        rest = re.sub(r" please$", "", rest)
 
-        due = parse_due_time(match.group("when"))
+        # The time can come first ("at 5 pm to call mum") or last.
+        match = re.match(rf"(?:for )?(?P<when>{WHEN})\b,?(?: (?:to|that|about))? (?P<message>.+)$", rest)
+        if match is None:
+            match = re.match(rf"(?:(?:to|that|about) )?(?P<message>.+?),? (?P<when>{WHEN})$", rest)
+        if match:
+            when, message = match.group("when"), match.group("message")
+            # "tomorrow to call mum at 5 pm"
+            clock = re.search(r" (?:at|by) \d{1,2}(?::\d{2})?(?: ?[ap]m)?$", message)
+            if clock and not re.search(r"\d|^in ", when):
+                when, message = when + clock.group(), message[:clock.start()]
+            due = parse_due_time(when)
+        else:
+            due, message = None, ""
         if due is None:
-            return None
-        message = match.group("message").strip()
+            # "remind me what we said" is a question. The others need a time.
+            if asked.group("verb") == "remind me" and not (match or rest.startswith("to ")):
+                return None
+            return Intent(
+                intent="local_action",
+                entities={"action": "create_reminder", "arguments": {"due_at": "", "message": rest, "email": False}},
+                confidence=0.9,
+            )
         desktop_only = bool(
-            re.search(r"\b(?:only|just)\b.*\b(?:desktop|pc|notification)\b", message, re.I)
+            re.search(r"\b(?:only|just)\b.*\b(?:desktop|pc|notification)\b", said, re.I)
         )
         wants_email = not desktop_only
         wants_email = wants_email or bool(
-            re.search(r"\b(?:email|e-mail|mail)\s+me\b|\bsend me an email\b", message, re.I)
+            re.search(r"\b(?:email|e-mail|mail)\s+me\b|\bsend me an email\b", said, re.I)
         )
         message = re.sub(r"\s*(?:and\s+)?(?:email|e-mail|mail)\s+me\b", "", message, flags=re.I).strip()
         return Intent(

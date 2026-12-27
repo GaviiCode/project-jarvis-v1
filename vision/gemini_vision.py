@@ -17,9 +17,15 @@ REQUEST_TIMEOUT_MS = 12_000
 REST_SECONDS = 300
 
 ACTIONS = (
-    "click", "double_click", "right_click", "type", "press", "scroll", "drag",
+    "click", "double_click", "right_click", "type", "press", "scroll", "drag", "move", "window",
     "focus_window", "open_app", "open_site", "wait", "done", "ask_user",
 )
+
+_CHOICES = {
+    "direction": ("up", "down", "left", "right"),
+    "amount": ("little", "normal", "lot", "end"),
+    "change": ("close", "minimize", "maximize", "restore"),
+}
 
 STEP_SCHEMA = {
     "type": "object",
@@ -32,7 +38,11 @@ STEP_SCHEMA = {
         "to_y": {"type": "integer"},
         "text": {"type": "string", "description": "Text to type"},
         "keys": {"type": "string", "description": "Keys to press, such as ctrl+s or enter"},
-        "direction": {"type": "string", "enum": ["up", "down"]},
+        "direction": {"type": "string", "enum": list(_CHOICES["direction"]), "description": "For scroll"},
+        "amount": {"type": "string", "enum": list(_CHOICES["amount"]), "description": "For scroll. "
+                   "end goes all the way"},
+        "change": {"type": "string", "enum": list(_CHOICES["change"]), "description": "For window: "
+                   "what to do with the window in use"},
         "name": {"type": "string", "description": "App, site or window title to open or focus"},
         "risky": {"type": "boolean", "description": "True if this sends, deletes, buys, installs, "
                   "accepts, overwrites or changes a setting, or can't easily be undone"},
@@ -49,7 +59,8 @@ _SHARED_RULES = (
 STEP_RULES = (
     "You operate a Windows PC for its owner, one action at a time. Choose the single next action for "
     "the owner's task and nothing beyond it. " + _SHARED_RULES + " Use open_app and open_site rather "
-    "than clicking through menus. Click a field before typing in it. Never enter passwords, card "
+    "than clicking through menus. Click a field before typing in it. Use "
+    "move to point at something without clicking. Never enter passwords, card "
     "details or codes, and never use a terminal: use ask_user instead. Use done only when the picture "
     "shows the task is finished, with a short message for the owner."
 )
@@ -157,7 +168,14 @@ def parse_step(text: str) -> dict:
             if key != "element" and not 0 <= value <= 1000:
                 raise VisionProblem("I got a position that is off the screen, so I stopped.")
             clean[key] = value
-    for key in ("text", "keys", "direction", "name", "message"):
+    for key, allowed in _CHOICES.items():
+        if step.get(key):
+            if step[key] not in allowed:
+                raise VisionProblem("I got a reply I couldn't understand, so I stopped.")
+            clean[key] = step[key]
+    if clean["action"] == "window" and "change" not in clean:
+        raise VisionProblem("I got a reply I couldn't understand, so I stopped.")
+    for key in ("text", "keys", "name", "message"):
         if isinstance(step.get(key), str):
             clean[key] = step[key][:2000]
     return clean

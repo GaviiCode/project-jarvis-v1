@@ -60,6 +60,18 @@ _BLOCKED_APPS = re.compile(
     r"group policy|windows security|defender)\b", re.IGNORECASE,
 )
 
+# Opening one of these only shows or plays it.
+_SAFE_FILE = re.compile(
+    r"\.(?:txt|md|pdf|docx?|xlsx?|pptx?|csv|rtf|odt|jpe?g|png|gif|webp|bmp|heic|mp3|wav|m4a|flac|ogg|mp4|mkv|mov|avi|webm)$",
+    re.IGNORECASE,
+)
+_PROGRAM_FILE = re.compile(
+    r"\.(?:exe|msi|msix|appx|bat|cmd|com|scr|pif|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|jar|py|pyw|reg|lnk|url|cpl|msc|"
+    r"dll|inf|iso|img|vhdx?)$|\bset ?up\b|\binstaller\b",
+    re.IGNORECASE,
+)
+_DESKTOP_CLASSES = {"Progman", "WorkerW"}
+
 _BLOCKED_KEYS = {"win+r", "win+x", "win+l", "ctrl+alt+delete", "ctrl+shift+escape"}
 _FREE_KEYS = {
     "tab", "shift+tab", "escape", "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
@@ -85,7 +97,13 @@ def normal_keys(keys: str) -> str:
 
 
 def point_of(step: dict, observation: Observation, prefix: str = "") -> tuple[int, int] | None:
-    """Turn 0-1000 picture positions into real pixels."""
+    """Turn 0-1000 picture positions into real pixels.
+
+    ``at`` is already in pixels. Only our own code sets it, never the model.
+    """
+
+    if not prefix and "at" in step:
+        return step["at"]
 
     x, y = step.get(f"{prefix}x"), step.get(f"{prefix}y")
     if x is None or y is None:
@@ -95,12 +113,12 @@ def point_of(step: dict, observation: Observation, prefix: str = "") -> tuple[in
             min(top + y * (bottom - top) // 1000, bottom - 1))
 
 
-def element_of(step: dict, observation: Observation) -> Element | None:
+def element_of(step: dict, observation: Observation, prefix: str = "") -> Element | None:
     """The control a step acts on, also when it was given as a position."""
 
-    if "element" in step:
+    if "element" in step and not prefix:
         return observation.element(step["element"])
-    point = point_of(step, observation)
+    point = point_of(step, observation, prefix)
     if point is None:
         return None
     under = [item for item in observation.elements
@@ -129,7 +147,61 @@ def _check_name(name: str) -> Verdict:
     return OK
 
 
-def _check_click(step: dict, observation: Observation) -> Verdict:
+def _extensions_hidden() -> bool:
+    """Windows hides them by default, and then 'bill.pdf.exe' shows as 'bill.pdf'."""
+
+    try:
+        import winreg
+
+        path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+            return winreg.QueryValueEx(key, "HideFileExt")[0] != 0
+    except (ImportError, OSError):
+        return True
+
+
+def _opens_safely(element: Element, goal: str) -> bool:
+    """True for documents and media, and for anything else the owner named that isn't a program."""
+
+    if _SAFE_FILE.search(element.name):
+        return not _extensions_hidden()
+    return not _PROGRAM_FILE.search(element.name) and _named_by_owner(element, goal)
+
+
+def _named_by_owner(element: Element, goal: str) -> bool:
+    """True when the owner's own words include this control's name."""
+
+    name, words = (" ".join(re.findall(r"\w+", text.lower())) for text in (element.name, goal))
+    return len(name) >= 3 and f" {name} " in f" {words} "
+
+
+def _check_drag(step: dict, observation: Observation, goal: str) -> Verdict:
+    ends = [element_of(step, observation), element_of(step, observation, "to_")]
+    names = [end.name for end in ends if end]
+    for name in names:
+        verdict = _check_name(name)
+        if verdict.decision != ALLOW:
+            return verdict
+    process = observation.window.process
+    if None in ends or "" in names or process in _SETTINGS_PROCESSES:
+        return Verdict(ASK, "drag something")
+    if any(re.search(r"\b(?:recycle bin|trash)\b", name, re.IGNORECASE) for name in names) or (
+        process == "explorer.exe" and not _named_by_owner(ends[0], goal)
+    ):
+        return Verdict(ASK, f"drag '{names[0]}' to '{names[1]}'")
+    return OK
+
+
+def _check_window(step: dict, observation: Observation, direct: bool) -> Verdict:
+    window = observation.window
+    if window.class_name in _DESKTOP_CLASSES:
+        return Verdict(BLOCK, "Only the desktop is showing, so there's no window to change.")
+    if step["change"] == "close" and not direct:
+        return Verdict(ASK, "close the window")
+    return OK
+
+
+def _check_click(step: dict, observation: Observation, goal: str) -> Verdict:
     element = element_of(step, observation)
     if element is None:
         return Verdict(ASK, "click a spot I can't identify")
@@ -142,7 +214,7 @@ def _check_click(step: dict, observation: Observation) -> Verdict:
         return verdict
     if observation.window.process in _SETTINGS_PROCESSES and element.kind not in ("list item", "tab", "link"):
         return Verdict(ASK, f"change the setting '{element.name}'")
-    if step["action"] == "double_click":
+    if step["action"] == "double_click" and not _opens_safely(element, goal):
         return Verdict(ASK, f"open '{element.name}'")
     return OK
 
@@ -181,7 +253,7 @@ def _check_type(step: dict, observation: Observation) -> Verdict:
     return OK
 
 
-def _check_press(step: dict, observation: Observation) -> Verdict:
+def _check_press(step: dict, observation: Observation, direct: bool) -> Verdict:
     keys = normal_keys(step.get("keys", ""))
     if not keys:
         return Verdict(BLOCK, "There was no key to press.")
@@ -193,13 +265,21 @@ def _check_press(step: dict, observation: Observation) -> Verdict:
         return _check_enter(observation)
     focused = observation.focused
     editing = bool(focused and focused.kind in ("field", "document"))
+    if keys == "ctrl+v" and focused and (focused.secret or _SECRET.search(focused.name)):
+        return Verdict(BLOCK, "That field looks private. Please fill it in yourself.")
+    if keys == "ctrl+v" and editing and direct:
+        return OK
     if keys in _FREE_KEYS or (editing and keys in {"backspace", "delete", "space"}):
         return OK
     return Verdict(ASK, f"press {keys}")
 
 
-def check(step: dict, observation: Observation) -> Verdict:
-    """Judge one step against what is on the screen right now."""
+def check(step: dict, observation: Observation, goal: str = "", direct: bool = False) -> Verdict:
+    """Judge one step against what is on the screen right now.
+
+    ``goal`` is what the owner said. ``direct`` means the owner asked for
+    exactly this step, rather than the model choosing it.
+    """
 
     action = step["action"]
     if observation.window.process in _SECURITY_PROCESSES or re.search(
@@ -208,18 +288,18 @@ def check(step: dict, observation: Observation) -> Verdict:
         if action not in ("wait", "done", "ask_user", "focus_window"):
             return Verdict(BLOCK, "That's a Windows security window. Please handle it yourself.")
 
-    if action in ("done", "ask_user", "wait", "scroll"):
+    if action in ("done", "ask_user", "wait", "scroll", "move"):
         return OK
-    if action in ("click", "double_click", "right_click"):
+    if action in ("click", "double_click", "right_click", "drag"):
         if observation.window.process in _COMMAND_PROCESSES - {"taskmgr.exe"}:
             return Verdict(BLOCK, "I don't work in windows where commands can run.")
-        verdict = _check_click(step, observation)
+        verdict = (_check_drag if action == "drag" else _check_click)(step, observation, goal)
     elif action == "type":
         verdict = _check_type(step, observation)
     elif action == "press":
-        verdict = _check_press(step, observation)
-    elif action == "drag":
-        verdict = Verdict(ASK, "drag something")
+        verdict = _check_press(step, observation, direct)
+    elif action == "window":
+        verdict = _check_window(step, observation, direct)
     elif action == "open_app":
         blocked = _BLOCKED_APPS.search(step.get("name", ""))
         verdict = Verdict(BLOCK, f"I don't open {step['name']} by myself.") if blocked else OK
@@ -246,6 +326,13 @@ def describe(step: dict, observation: Observation) -> str:
     target = f"'{element.name or element.kind}'" if element else "that spot"
     if action in ("click", "double_click", "right_click"):
         return f"{action.replace('_', '-')} {target}"
+    if action == "move":
+        return f"move the cursor to {target}"
+    if action == "drag":
+        end = element_of(step, observation, "to_")
+        return f"drag {target} to {repr(end.name or end.kind) if end else 'another spot'}"
+    if action == "window":
+        return f"{step['change']} the window"
     if action == "type":
         text = step.get("text", "")
         return f"type '{text[:60]}{'...' if len(text) > 60 else ''}'"
