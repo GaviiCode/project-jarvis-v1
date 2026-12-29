@@ -41,3 +41,6 @@ data/pc_control.log
 
 # Old JARVIS browser profile (may hold site sign-ins)
 data/browser_profile/
+
+# Personal notes April was told
+memory/memory.json

@@ -4,7 +4,8 @@ from pathlib import Path
 
 from config.gmail_accounts import _config_root
 
-# What the project comes with. It is shared on GitHub, so nothing is saved here.
+# Memories from before they moved to the user's folder. Personal, so git ignores
+# this file, and it is missing in a fresh copy of the project.
 STARTING_FILE = Path(__file__).parent / "memory.json"
 
 
