@@ -1,6 +1,11 @@
 from memory.parser import MemoryParser
 from memory.long_term import LongTermMemory
 from memory.context import MemoryContextBuilder
+from memory import personal
+from memory.conversation import forget_all
+
+
+ERASE_PHRASE = "erase all my memories"
 
 
 class MemoryCommands:
@@ -23,8 +28,67 @@ class MemoryCommands:
 
         if intent.intent == "remember":
 
-            return self.handle_remember(
+            handled, response = self.handle_remember(
                 intent
+            )
+
+            # The learner adds what this doesn't keep, such as the
+            # date, and what to ask about it later.
+            personal.record(
+                intent.entities.get("message", ""),
+                response,
+            )
+
+            return handled, response
+
+        if intent.intent == "memory_erase_ask":
+
+            return True, (
+                "That deletes everything I know about you, and it "
+                "can't be undone. If you're sure, say: "
+                f"{ERASE_PHRASE}."
+            )
+
+        if intent.intent == "memory_erase":
+
+            personal.erase()
+            forget_all()
+            self.memory.erase_user()
+
+            return True, "Done. I've forgotten everything about you."
+
+        if intent.intent == "memory_learning_off":
+
+            personal.set_learning(False)
+
+            return True, (
+                "Okay. I won't remember anything new from our "
+                "conversations until you say: start remembering."
+            )
+
+        if intent.intent == "memory_learning_on":
+
+            personal.set_learning(True)
+
+            return True, (
+                "Okay. I'll remember what you tell me again."
+            )
+
+        if intent.intent == "memory_asking_off":
+
+            personal.set_asking(False)
+
+            return True, (
+                "Okay, no more personal questions. Say: start asking "
+                "me questions, if you change your mind."
+            )
+
+        if intent.intent == "memory_asking_on":
+
+            personal.set_asking(True)
+
+            return True, (
+                "Gladly. I'll ask how things are going now and then."
             )
 
         if intent.intent == "forget":
@@ -264,6 +328,14 @@ class MemoryCommands:
                 "What would you like me to forget?"
             )
 
+        # The same thing may also be known from conversation.
+        gone = personal.forget(
+            target
+        )
+
+        # It must not live on in the recent messages either.
+        forget_all()
+
         # --------------------------------------------------------
         # First try structured memory.
         # --------------------------------------------------------
@@ -304,6 +376,14 @@ class MemoryCommands:
                 return True, (
                     "I've forgotten that."
                 )
+
+        if gone:
+
+            return True, (
+                "I've forgotten that."
+                if gone == 1
+                else f"I've forgotten {gone} things about that."
+            )
 
         # --------------------------------------------------------
         # Nothing matched.

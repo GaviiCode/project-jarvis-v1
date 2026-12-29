@@ -269,6 +269,70 @@ common ports only.
 Targets, results, reports and an activity log stay in `%APPDATA%\JARVIS\security`.
 They are not sent to Groq or Gemini.
 
+Google Calendar
+
+April can add, read, change and delete events in the calendar of the active Gmail
+account. Set it up once:
+
+1. In the Google Cloud project you use for Gmail, enable the Google Calendar API.
+   While the app is in "Testing", your account must be listed as a test user.
+2. Say `Connect my calendar` and approve the sign-in in your browser.
+
+While the Google Cloud app is in "Testing", Google ends the sign-in after 7 days, and
+April asks you to connect again. Switching the app to "In production" on the consent
+screen avoids that. Google then warns that the app is unverified when you sign in.
+
+`Add lunch with Sam tomorrow at 1 pm for 2 hours`
+
+`Add gym every Monday at 7 am` or `Add a holiday on 2 January all day`
+
+`What's on my calendar tomorrow?` or `Am I free on Friday at 5?`
+
+`Move my dentist appointment to 4 pm`, then `Make it 30 minutes`
+
+`Rename the gym event to Workout` or `Cancel my meeting tomorrow`
+
+`Invite sam@example.com to the standup` or `Add a Meet link to my standup`
+
+New events are added at once. April asks yes or no before she changes or deletes an
+event, or invites anyone, because Google emails the guests. Inviting needs a full
+email address.
+
+April shows a notification and tells you 10 minutes before an event, even while she
+sleeps. Say `Alert me 15 minutes before events` or `Turn calendar alerts off`.
+
+Calendar commands are understood on this PC, and events are not sent to the AI.
+`Disconnect my calendar` removes the sign-in from this PC.
+
+Updates
+
+When April starts or wakes, she says good morning, afternoon or evening and asks whether you
+want all the updates. Say `Yes` and she tells you how many emails reached your inbox
+today and who sent them, your calendar events for the next 30 days, and your pending
+reminders. Say `No`, or just give another command, to skip them. `Give me my updates`
+works at any time. The updates are not sent to the AI.
+
+Memory
+
+April remembers what you tell her in normal conversation, such as plans, goals, people and
+preferences. She asks about it before and after it happens: once you answer the updates
+offer, during a chat, or on her own.
+On her own she only speaks while she is awake, between 10:00 and 21:00, after 10 quiet
+minutes, at most twice a day, and never during a full-screen game or video.
+
+`What do you remember about me?`
+
+`Forget about my exam` or `Forget everything about me`
+
+`Stop remembering` and `Start remembering`
+
+`Stop asking me questions` and `Start asking me questions`
+
+Memories are saved on this PC in `%APPDATA%\JARVIS`. Python from the Microsoft Store keeps that
+folder under `%LOCALAPPDATA%\Packages\PythonSoftwareFoundation...\LocalCache\Roaming\JARVIS`. To pick them out, April sends your
+conversation to the same AI that answers you. Mail, calendar and screen replies are not used,
+and messages that mention passwords, keys or card numbers are skipped.
+
 Reminders
 
 Examples:
@@ -285,13 +349,20 @@ Examples:
 
 Reminders are saved in the operating system's application-data directory and
 survive JARVIS restarts. APRIL shows a desktop notification when the reminder
-is due. Reminders send a Gmail notification by default as well. To choose
-multiple recipient addresses, set `JARVIS_REMINDER_EMAILS` in
+is due.
+
+With the calendar connected, Google also emails you when the reminder is due, even if
+JARVIS is closed or the PC is off. APRIL saves the reminder as a small entry in your
+Google Calendar for that, so wait until she says it is set before shutting down. To
+stop an email, delete that entry in Google Calendar. Without a connected calendar,
+the email is only sent while JARVIS is running. For no email, end with `just on my PC`.
+
+To email more people, which only works while JARVIS is running, set `JARVIS_REMINDER_EMAILS` in
 your local `.env`. Separate multiple addresses with commas or semicolons:
 
 `JARVIS_REMINDER_EMAILS=me@example.com,partner@example.com`
 
-If it is blank, reminders go to the connected Gmail account.
+If it is blank, reminders only go to the connected Gmail account.
 
 The older single-address variable `JARVIS_REMINDER_EMAIL` is also supported.
 Gmail must be authenticated and connected.

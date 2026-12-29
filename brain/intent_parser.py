@@ -4,6 +4,7 @@ import re
 from brain.models import Intent
 from automation.browser import is_known_site, site_key
 from automation.browser_control import controller as browser_controller
+from automation import calendar_commands, updates
 from automation.reminders import WHEN, parse_due_time, tidy_time_words
 from automation.youtube import is_youtube
 from automation.youtube_phrases import parse_youtube
@@ -47,6 +48,24 @@ WEB_FIRST_SITES = {
 # ============================================================
 # INTENT PARSER
 # ============================================================
+
+_MEMORY_COMMANDS = (
+    ("memory_erase", r"erase all (?:of )?my memories"),
+    (
+        "memory_erase_ask",
+        r"(?:forget|erase|delete|clear) (?:everything(?: (?:that )?(?:you (?:know|remember|have) )?(?:about|on) me| i(?:'ve| have)? told you)?"
+        r"|(?:all (?:of )?)?(?:my|your) memor(?:y|ies))",
+    ),
+    ("memory_learning_off", r"(?:stop|quit) (?:remembering|learning)(?: (?:things|stuff|everything|anything))?(?: about me)?"),
+    ("memory_learning_on", r"(?:start|resume) (?:remembering|learning)(?: (?:things|stuff|everything))?(?: about me)?(?: again)?"),
+    (
+        "memory_asking_off",
+        r"(?:(?:stop|quit) asking(?: me)?|(?:don'?t|do not) ask(?: me)?(?: any(?: more)?)?)(?: (?:personal|your))? questions(?: anymore)?",
+    ),
+    ("memory_asking_on", r"(?:start asking(?: me)?|(?:you can )?ask me)(?: (?:personal|your))? questions(?: again)?"),
+    ("forget", r"forget (?!(?:about )?(?:it|that|this|him|her|them|me|you|what i (?:just )?said)$|to ).+"),
+)
+
 
 class IntentParser:
     """
@@ -122,6 +141,18 @@ class IntentParser:
         text = self._normalize(original)
 
         # ----------------------------------------------------
+        # The updates April offers when she wakes
+        #
+        # Always checked, because any other sentence drops the offer.
+        # ----------------------------------------------------
+
+        command = updates.parse_command(original)
+        if command:
+            pc_agent.forget_question()
+            calendar_commands.forget_question()
+            return Intent(intent="local_action", entities=command, confidence=0.99)
+
+        # ----------------------------------------------------
         # Groq keys
         #
         # First, so that a pasted key goes nowhere else and
@@ -131,6 +162,7 @@ class IntentParser:
         command = parse_groq_key_command(original)
         if command:
             pc_agent.forget_question()
+            calendar_commands.forget_question()
             return Intent(intent="local_action", entities=command, confidence=0.99)
 
         # ----------------------------------------------------
@@ -139,7 +171,21 @@ class IntentParser:
 
         intent = self._parse_security(text)
         if intent:
+            calendar_commands.forget_question()
             return intent
+
+        # ----------------------------------------------------
+        # Calendar
+        #
+        # Before YouTube and PC control, so a "yes" reaches the
+        # calendar's question. Any other sentence drops it.
+        # ----------------------------------------------------
+
+        command = calendar_commands.parse_command(original)
+        if command:
+            pc_agent.forget_question()
+            return Intent(intent="local_action", entities=command, confidence=0.99)
+        unnamed_event = calendar_commands.forget_question()
 
         # ----------------------------------------------------
         # YouTube
@@ -273,6 +319,15 @@ class IntentParser:
 
         if intent:
             return intent
+
+        # ----------------------------------------------------
+        # The name of a new event, when April just asked for it
+        # ----------------------------------------------------
+
+        if unnamed_event:
+            command = calendar_commands.parse_title(unnamed_event, original)
+            if command:
+                return Intent(intent="local_action", entities=command, confidence=0.9)
 
         # ----------------------------------------------------
         # Control mode: what nothing above wanted is a PC task
@@ -512,11 +567,38 @@ class IntentParser:
     # MEMORY
     # ========================================================
 
+    @classmethod
+    def is_memory_setting(cls, message: str) -> bool:
+        """True for "stop remembering" and the like, which start with "stop"."""
+
+        intent = cls._parse_memory(message, cls._normalize(message))
+        return intent is not None and intent.intent.startswith("memory_")
+
     @staticmethod
     def _parse_memory(
         original: str,
         text: str,
     ):
+
+        # The rest of the sentence is what to forget. "Forget it" and
+        # "forget that" only mean "never mind".
+        plain = re.sub(
+            r"^(?:(?:hey |okay |ok )?(?:april|jarvis),? )?(?:(?:can|could|would) you )?(?:please )?",
+            "",
+            text.rstrip(" .!?"),
+        )
+        plain = re.sub(r",? (?:please|april|jarvis)$", "", plain)
+
+        for name, pattern in _MEMORY_COMMANDS:
+            if re.fullmatch(pattern, plain):
+                return Intent(
+                    intent=name,
+                    entities={
+                        # "Forget" is read again from the start of the message.
+                        "message": plain if name == "forget" else original
+                    },
+                    confidence=1.0,
+                )
 
         remember_patterns = (
             "remember that ",
@@ -544,6 +626,7 @@ class IntentParser:
             "what do you know about me",
             "what do you remember about me",
             "tell me what you remember about me",
+            "what do you remember",
             "show my memory",
             "show my memories",
             "show my saved memories",
@@ -551,7 +634,7 @@ class IntentParser:
             "what have you remembered about me",
         )
 
-        if text in summary_patterns:
+        if plain in summary_patterns:
 
             return Intent(
                 intent="memory_summary",

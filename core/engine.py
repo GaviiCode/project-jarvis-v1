@@ -10,6 +10,14 @@ from providers.provider_manager import ProviderManager
 from commands.command_router import CommandRouter
 from core.config import Config
 from core.logger import Logger
+from automation import calendar_alerts
+from automation.calendar_commands import (
+    account_changed as calendar_account_changed,
+    handle_calendar_action,
+    is_calendar_action,
+)
+from memory import learner, personal
+from automation.updates import handle_updates_action, is_updates_action
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
 from automation.web_commands import (
     handle_web_action,
@@ -1823,6 +1831,10 @@ class JarvisEngine:
             "[ENGINE] Initializing modules..."
         )
 
+        calendar_alerts.start()
+
+        learner.start(self.provider_manager.ask_quietly)
+
         print(
             "[ENGINE] Modules initialized."
         )
@@ -2055,6 +2067,16 @@ class JarvisEngine:
                 self._print_response(response)
                 return response
 
+            if is_calendar_action(action):
+                response = handle_calendar_action(action, arguments)
+                self._print_response(response)
+                return response
+
+            if is_updates_action(action):
+                response = handle_updates_action(action)
+                self._print_response(response)
+                return response
+
             if is_pc_action(action):
                 response = handle_pc_action(action, arguments)
                 self._print_response(response)
@@ -2070,7 +2092,7 @@ class JarvisEngine:
 
             if action == "switch_gmail_account":
                 selected = switch_account(str(arguments.get("account", "")))
-                response = f"Switched to Gmail account {selected}."
+                response = f"Switched to Gmail account {selected}.{calendar_account_changed()}"
                 if (
                     self.mcp_manager is not None
                     and self.mcp_registry is not None
@@ -2197,10 +2219,21 @@ class JarvisEngine:
                 f" {self.provider_manager.get_provider_name()}..."
             )
 
+            memory_context = "\n\n".join(
+                part
+                for part in (
+                    memory_context,
+                    personal.context(message),
+                )
+                if part
+            )
+
             reply = self.provider_manager.chat(
                 message,
                 memory_context=memory_context,
             )
+
+            personal.record(message, reply)
 
             self._print_response(
                 reply

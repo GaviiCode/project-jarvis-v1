@@ -17,6 +17,18 @@ def _config_root() -> Path:
     return Path.home() / ".config" / "jarvis"
 
 
+def replace_file(temporary: Path, path: Path) -> None:
+    """Put a finished temporary file in the place of ``path``, in the same folder.
+
+    Python from the Microsoft Store keeps this folder somewhere else, and
+    Windows then refuses to rename by the usual name: "cannot move the file to
+    a different disk drive". The file's real name works everywhere.
+    """
+
+    real = os.path.realpath(temporary)
+    os.replace(real, os.path.join(os.path.dirname(real), Path(path).name))
+
+
 def _store_path() -> Path:
     return _config_root() / "gmail_accounts.json"
 
@@ -104,30 +116,36 @@ def clear_active_credentials() -> Path:
     return credentials
 
 
+def gmail_service():
+    """The Gmail API, signed in as the active account."""
+
+    import google_auth_httplib2
+    import httplib2
+    from google.oauth2.credentials import Credentials
+    from googleapiclient.discovery import build
+
+    oauth_path, credentials_path = active_paths()
+    oauth = json.loads(oauth_path.read_text(encoding="utf-8"))
+    client = oauth.get("installed") or oauth.get("web") or {}
+    token = json.loads(credentials_path.read_text(encoding="utf-8"))
+    # An access token that has run out is renewed on the first request.
+    credentials = Credentials(
+        token=token.get("access_token"),
+        refresh_token=token.get("refresh_token"),
+        token_uri=client.get("token_uri"),
+        client_id=client.get("client_id"),
+        client_secret=client.get("client_secret"),
+        scopes=token.get("scope", "").split(),
+    )
+    http = google_auth_httplib2.AuthorizedHttp(credentials, http=httplib2.Http(timeout=20))
+    return build("gmail", "v1", http=http, cache_discovery=False)
+
+
 def active_email_address() -> str | None:
     """Resolve the email address belonging to the active Gmail token."""
 
     try:
-        import json
-        from google.auth.transport.requests import Request
-        from google.oauth2.credentials import Credentials
-        from googleapiclient.discovery import build
-
-        oauth_path, credentials_path = active_paths()
-        oauth = json.loads(oauth_path.read_text(encoding="utf-8"))
-        client = oauth.get("installed") or oauth.get("web") or {}
-        token = json.loads(credentials_path.read_text(encoding="utf-8"))
-        credentials = Credentials(
-            token=token.get("access_token"),
-            refresh_token=token.get("refresh_token"),
-            token_uri=client.get("token_uri"),
-            client_id=client.get("client_id"),
-            client_secret=client.get("client_secret"),
-            scopes=token.get("scope", "").split(),
-        )
-        if credentials.expired and credentials.refresh_token:
-            credentials.refresh(Request())
-        profile = build("gmail", "v1", credentials=credentials, cache_discovery=False).users().getProfile(userId="me").execute()
+        profile = gmail_service().users().getProfile(userId="me").execute()
         return str(profile.get("emailAddress") or "").strip() or None
     except Exception as error:
         print(f"[GMAIL] Could not resolve active account address: {error}")

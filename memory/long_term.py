@@ -2,6 +2,15 @@ import json
 import re
 from pathlib import Path
 
+from config.gmail_accounts import _config_root
+
+# What the project comes with. It is shared on GitHub, so nothing is saved here.
+STARTING_FILE = Path(__file__).parent / "memory.json"
+
+
+def user_file() -> Path:
+    return _config_root() / "memory.json"
+
 
 class LongTermMemory:
     """
@@ -30,9 +39,7 @@ class LongTermMemory:
 
     def __init__(self):
 
-        self.memory_file = (
-            Path(__file__).parent / "memory.json"
-        )
+        self.memory_file = user_file()
 
         self.memory = self.load()
 
@@ -42,7 +49,8 @@ class LongTermMemory:
 
     def load(self):
         """
-        Load memory.json.
+        Load memory.json from the user's folder, or the project's
+        own copy as long as nothing was saved yet.
 
         If the file does not exist or contains invalid JSON,
         a clean memory structure is created.
@@ -51,7 +59,9 @@ class LongTermMemory:
         try:
 
             with open(
-                self.memory_file,
+                self.memory_file
+                if self.memory_file.exists()
+                else STARTING_FILE,
                 "r",
                 encoding="utf-8"
             ) as file:
@@ -361,6 +371,19 @@ class LongTermMemory:
     # ============================================================
     # FACT DELETION
     # ============================================================
+
+    def erase_user(self):
+        """
+        Delete everything about the user, but not about the project.
+        """
+
+        self.memory["memory"] = {}
+
+        self.memory["facts"] = []
+
+        self.save()
+
+    # ------------------------------------------------------------
 
     def forget_fact(
         self,

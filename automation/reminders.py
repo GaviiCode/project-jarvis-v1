@@ -164,13 +164,16 @@ class ReminderScheduler:
     def _save(self, reminders):
         _store_path().write_text(json.dumps(reminders, indent=2), encoding="utf-8")
 
-    def add(self, due_at: datetime, message: str, email: bool = False, email_to: str = ""):
+    def add(self, due_at: datetime, message: str, email: bool = False, email_to: str = "", online: bool = False):
+        """``online`` means that Google emails the user, so April doesn't have to."""
+
         reminder = {
             "id": uuid.uuid4().hex[:10],
             "due_at": due_at.isoformat(),
             "message": message.strip() or "Your reminder",
             "email": bool(email),
             "email_to": email_to,
+            "online": online,
             "done": False,
         }
         with self._lock:

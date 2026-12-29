@@ -64,7 +64,16 @@ from config.gmail_accounts import (
     clear_active_credentials,
     switch_account,
 )
+from automation import google_calendar
+from automation.calendar_auth import CalendarProblem
+from automation.calendar_commands import (
+    account_changed as calendar_account_changed,
+    handle_calendar_action,
+    is_calendar_action,
+)
 from automation.gmail_auth import start_gmail_auth
+from automation.updates import handle_updates_action, is_updates_action
+from memory import checkins, personal
 from memory.conversation import ConversationMemory
 from automation.reminders import ReminderScheduler
 from automation.web_commands import (
@@ -1117,6 +1126,12 @@ class VoiceAssistant:
             if item.strip()
         ]
         recipients = list(dict.fromkeys(recipients))
+        if reminder.get("online"):
+            # Google emails the user, so only other people are left.
+            own = (active_email_address() or "").lower() if recipients else ""
+            recipients = [item for item in recipients if item.lower() != own]
+            if not recipients:
+                return
         if not recipients:
             active_email = active_email_address()
             if active_email:
@@ -1141,15 +1156,20 @@ class VoiceAssistant:
                 "I haven't set that reminder, because I couldn't tell when. "
                 "Say it again with a time, like 'remind me at 5 pm to call mum'."
             )
-        reminder = self.reminder_scheduler.add(
-            datetime.fromisoformat(due_at),
-            message,
-            email=email,
-        )
-        return (
-            f"Reminder set for {datetime.fromisoformat(due_at).strftime('%A, %d %B at %H:%M')}: "
-            f"{reminder['message']}"
-        )
+        due = datetime.fromisoformat(due_at)
+        message = message.strip() or "Your reminder"
+        online, note = False, ""
+        if email:
+            # Before answering, because the PC may be shut down right after.
+            try:
+                google_calendar.insert_reminder(due, message)
+                online, note = True, ". Google will email you, even if this PC is off."
+            except Exception as error:
+                print(f"[REMINDER] Not saved online: {type(error).__name__}")
+                reason = f" {error}" if isinstance(error, CalendarProblem) else ""
+                note = f". The email can only be sent while I'm running, because I couldn't save it online.{reason}"
+        reminder = self.reminder_scheduler.add(due, message, email=email, online=online)
+        return f"Reminder set for {due.strftime('%A, %d %B at %H:%M')}: {reminder['message']}{note}"
 
     # ======================================================
     # MCP TOOL EXECUTION
@@ -1219,8 +1239,9 @@ class VoiceAssistant:
         """Switch the active Gmail profile and reconnect its MCP server."""
 
         selected = switch_account(account)
+        calendar_hint = calendar_account_changed()
         if self.mcp_manager is None or self.mcp_registry is None or self._mcp_loop is None:
-            return f"Gmail account switched to {selected}. Restart JARVIS to connect it."
+            return f"Gmail account switched to {selected}. Restart JARVIS to connect it.{calendar_hint}"
 
         async def reconnect():
             try:
@@ -1236,7 +1257,7 @@ class VoiceAssistant:
                 self._mcp_loop,
             )
             future.result(timeout=90)
-            return f"Switched to Gmail account {selected}."
+            return f"Switched to Gmail account {selected}.{calendar_hint}"
         except Exception as error:
             return f"Gmail account was selected, but reconnection failed: {error}"
 
@@ -4310,6 +4331,34 @@ class VoiceAssistant:
             return remaining
 
     # ======================================================
+    # SPEECH PARTS
+    # ======================================================
+
+    @staticmethod
+    def _speech_parts(text):
+        """Split a finished reply at its pauses.
+
+        A part can only be played once all of it is synthesized, so the first
+        is short, and each next one is ready before the one before it ends.
+        """
+
+        parts, longest, enough = [], 60, 12
+        for piece in re.split(r"(?<=[.!?:;,])\s+|\n+", str(text)):
+            if not piece.strip():
+                continue
+            # Only a part that gets too long may end at a comma.
+            if not parts or len(parts[-1]) + len(piece) >= longest or (
+                len(parts[-1]) >= enough and parts[-1][-1] != ","
+            ):
+                parts.append(piece)
+                if len(parts) > 1:
+                    longest = min(100, 25 * len(parts))
+                    enough = longest // 2
+            else:
+                parts[-1] += f" {piece}"
+        return parts
+
+    # ======================================================
     # FINISH TTS
     # ======================================================
 
@@ -4487,7 +4536,13 @@ class VoiceAssistant:
 
             return None
 
-        if InterruptionParser.is_interruption(message):
+        checkins.touch()
+
+        # "Stop asking me questions" is a setting, not "stop talking".
+        if (
+            InterruptionParser.is_interruption(message)
+            and not IntentParser.is_memory_setting(message)
+        ):
             self.interrupt_event.set()
             self.response_cancelled.set()
             pc_agent.stop()
@@ -4504,6 +4559,7 @@ class VoiceAssistant:
         self._start_interrupt_listener()
 
         self._private_turn = False
+        self._chat_turn = False
 
         try:
             result = self._process_internal(
@@ -4514,12 +4570,17 @@ class VoiceAssistant:
             if result and not self._private_turn:
                 self.conversation_memory.add_user_message(message)
                 self.conversation_memory.add_assistant_message(result)
+            # Only ordinary conversation is learned from. An interrupted
+            # answer doesn't make what the user said less true.
+            if self._chat_turn and not self._private_turn:
+                personal.record(message, result)
             return result
 
         finally:
 
             self.processing = False
             self._stop_interrupt_listener()
+            checkins.touch()
 
     # ======================================================
     # INTERNAL PROCESS
@@ -4598,6 +4659,14 @@ class VoiceAssistant:
             elif is_security_action(action):
                 self._private_turn = True
                 response = handle_security_action(action, arguments)
+            elif is_calendar_action(action):
+                # Private, and invitations hold text other people wrote.
+                self._private_turn = True
+                response = handle_calendar_action(action, arguments)
+            elif is_updates_action(action):
+                # Private too, and senders choose their own names.
+                self._private_turn = True
+                response = handle_updates_action(action)
             elif is_pc_action(action):
                 # What was on the screen stays out of the AI's chat history.
                 self._private_turn = True
@@ -4650,7 +4719,8 @@ class VoiceAssistant:
 
             if response is not None:
                 self._emit_response_chunk(response)
-                self._queue_speech(response)
+                for part in self._speech_parts(response):
+                    self._queue_speech(part)
                 self._finish_tts_session()
                 return response
 
@@ -4763,6 +4833,8 @@ class VoiceAssistant:
             "[BRAIN] Streaming response..."
         )
 
+        self._chat_turn = True
+
         # --------------------------------------------------------
         # MEMORY CONTEXT
         #
@@ -4783,7 +4855,13 @@ class VoiceAssistant:
 
             recent_context = self.conversation_memory.get_context()
             memory_context = "\n\n".join(
-                part for part in (long_term_context, recent_context) if part
+                part
+                for part in (
+                    long_term_context,
+                    personal.context(message),
+                    recent_context,
+                )
+                if part
             )
 
             if memory_context:

@@ -1,4 +1,5 @@
 from commands.memory_commands import MemoryCommands
+from memory import personal
 from commands.provider_commands import ProviderCommands
 from commands.model_commands import ModelCommands
 from automation.web_commands import handle_web_action, is_web_action
@@ -137,6 +138,15 @@ class CommandRouter:
             self.memory_commands.get_context(
                 message
             )
+        )
+
+        memory_context = "\n\n".join(
+            part
+            for part in (
+                memory_context,
+                personal.context(message, everything=True),
+            )
+            if part
         )
 
         response = (

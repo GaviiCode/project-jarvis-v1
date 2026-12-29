@@ -12,6 +12,8 @@ from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from config.gmail_accounts import replace_file
+
 KINDS = {
     "lab": "practice lab",
     "website": "my website",
@@ -40,7 +42,7 @@ def data_dir() -> Path:
 def write_json(path: Path, value) -> None:
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value, indent=2), encoding="utf-8")
-    temporary.replace(path)
+    replace_file(temporary, path)
 
 
 def log(event: str, number: int | None = None, detail: str = "") -> None:

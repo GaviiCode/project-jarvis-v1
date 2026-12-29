@@ -281,3 +281,26 @@ summarize it
 speak it
 
 That's where this integration becomes really powerful.
+
+📅 Google Calendar commands
+
+"Connect my calendar"
+"Add lunch with Sam tomorrow at 1 pm"
+"Add gym every Monday at 7 am"
+"What's on my calendar this week?"
+"When is my dentist appointment?"
+"Am I free tomorrow at 5?"
+"Move my dentist appointment to 4 pm"
+"Cancel my meeting tomorrow"
+"Invite sam@example.com to the standup"
+"Add a Meet link to my standup"
+"Alert me 15 minutes before events"
+
+🧠 Memory commands
+
+"Remember that my favourite colour is blue"
+"What do you remember about me?"
+"Forget about my exam"
+"Forget everything about me"
+"Stop remembering" / "Start remembering"
+"Stop asking me questions" / "Start asking me questions"

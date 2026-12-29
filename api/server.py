@@ -1,6 +1,6 @@
+import queue
 import threading
 import time
-from datetime import datetime
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
@@ -27,6 +27,13 @@ from automation.web_commands import (
     shows_page_text,
 )
 from automation.web_commands import shutdown as shutdown_browser
+from automation import calendar_alerts, updates
+from automation.calendar_commands import (
+    account_changed as calendar_account_changed,
+    handle_calendar_action,
+    is_calendar_action,
+)
+from automation.updates import handle_updates_action, is_updates_action
 from api.security_routes import router as security_router
 from control.commands import handle_pc_action, is_pc_action
 from security.commands import (
@@ -35,6 +42,7 @@ from security.commands import (
     is_security_action,
 )
 from config.gmail_accounts import account_names, active_account, switch_account
+from memory import checkins, learner, personal
 from memory.conversation import ConversationMemory
 
 from config.settings import (
@@ -205,7 +213,89 @@ def voice_request_pending():
         voice_stop_event.is_set()
         or pending_wake_event.is_set()
         or pending_sleep_event.is_set()
+        or not announcements.empty()
+        or checkin_event.is_set()
     )
+
+
+# Things to say that nobody asked for, such as calendar alerts. Only the voice
+# worker says them, so April never listens to her own voice.
+announcements = queue.Queue()
+ANNOUNCEMENT_SECONDS = 300
+
+
+# Set when April may ask about something the user told her. As with waking, only
+# the voice worker acts on it.
+checkin_event = threading.Event()
+CHECKIN_SECONDS = 30
+
+
+def watch_for_checkins():
+    while True:
+        time.sleep(CHECKIN_SECONDS)
+        try:
+            with voice_lock:
+                free = voice_state["awake"] and voice_state["state"] == "listening"
+            if free and checkins.may_speak_up() and checkins.has_question():
+                checkin_event.set()
+        except Exception as error:
+            print(f"[MEMORY] Could not look for a question: {type(error).__name__}")
+
+
+def speak_checkin():
+    """Ask about something the user told April, if she is still awake and it is still quiet."""
+
+    if not checkin_event.is_set():
+        return
+    checkin_event.clear()
+    with voice_lock:
+        if not voice_state["awake"] or voice_state["sleeping"]:
+            return
+    try:
+        question = checkins.speak_up()
+        if not question:
+            return
+        with voice_lock:
+            voice_state["state"] = "speaking"
+            voice_state["message"] = None
+            voice_state["response"] = question
+            voice_state["response_stream"] = question
+            voice_state["sequence"] += 1
+        voice_assistant.speak_and_wait(question)
+    except Exception as error:
+        print(f"[MEMORY] Could not ask a question: {error}")
+    finally:
+        checkins.touch()
+        with voice_lock:
+            if voice_state["state"] == "speaking":
+                voice_state["state"] = "listening"
+
+
+def announce(text):
+    if voice_thread is not None and voice_thread.is_alive():
+        announcements.put((time.monotonic(), text))
+
+
+def speak_announcements():
+    """Say what is waiting. April stays asleep if she was."""
+
+    while not voice_stop_event.is_set():
+        try:
+            queued, text = announcements.get_nowait()
+        except queue.Empty:
+            return
+        if time.monotonic() - queued > ANNOUNCEMENT_SECONDS:
+            continue
+        with voice_lock:
+            before = voice_state["state"]
+            voice_state["state"] = "speaking"
+        try:
+            voice_assistant.speak_and_wait(text)
+        except Exception as error:
+            print(f"[CALENDAR] Could not say an alert: {error}")
+        finally:
+            with voice_lock:
+                voice_state["state"] = before
 
 
 # ============================================================
@@ -302,6 +392,20 @@ def _close_browser():
 
 
 @app.on_event("startup")
+def _start_calendar_alerts():
+
+    calendar_alerts.start(announce)
+
+
+@app.on_event("startup")
+def _start_memory():
+
+    learner.start(provider_manager.ask_quietly)
+    if voice_available:
+        threading.Thread(target=watch_for_checkins, name="memory-checkins", daemon=True).start()
+
+
+@app.on_event("startup")
 def _auto_start_voice_worker():
 
     global voice_thread
@@ -363,10 +467,21 @@ def _auto_start_voice_worker():
 # None rather than failing the request.
 # ============================================================
 
-def get_text_chat_memory_context(message: str):
+def get_text_chat_memory_context(message: str, local: bool = False):
+
+    # What April knows about the user is only for the app on this PC.
+    if not local:
+        return text_conversation.get_context()
 
     if not voice_available or voice_assistant is None:
-        return text_conversation.get_context()
+        return "\n\n".join(
+            part
+            for part in (
+                personal.context(message),
+                text_conversation.get_context(),
+            )
+            if part
+        )
 
     try:
 
@@ -377,7 +492,7 @@ def get_text_chat_memory_context(message: str):
             )
         )
         recent = text_conversation.get_context()
-        return "\n\n".join(part for part in (long_term, recent) if part)
+        return "\n\n".join(part for part in (long_term, personal.context(message), recent) if part)
 
     except Exception as error:
 
@@ -386,6 +501,25 @@ def get_text_chat_memory_context(message: str):
         )
 
         return None
+
+
+MEMORY_INTENTS = ("remember", "forget", "recall")
+
+
+def handle_text_memory_command(message: str, local: bool = False) -> str | None:
+    """"Remember that ...", "forget ..." and the memory settings, typed in the app."""
+
+    if not local or not voice_available or voice_assistant is None:
+        return None
+    try:
+        intent = voice_assistant.intent_parser.parse(message)
+        if intent.intent not in MEMORY_INTENTS and not intent.intent.startswith("memory_"):
+            return None
+        result = voice_assistant.command_router.process_memory(intent)
+        return result[1] if result else None
+    except Exception as error:
+        print(f"[MEMORY] Command failed: {error}")
+        return "I couldn't do that with my memory just now."
 
 
 class PageReply(str):
@@ -479,6 +613,23 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
                 entities["action"], entities.get("arguments")
             )
 
+        if is_calendar_action(entities.get("action")):
+            if not local:
+                return PageReply("Only the JARVIS app on this PC can use your calendar.")
+            # Kept out of the AI's history: it is private, and invitations
+            # hold text other people wrote.
+            return PageReply(
+                handle_calendar_action(
+                    entities["action"], entities.get("arguments")
+                )
+            )
+
+        if is_updates_action(entities.get("action")):
+            if not local:
+                return PageReply("Only the JARVIS app on this PC can give you your updates.")
+            # Private too, and senders choose their own names.
+            return PageReply(handle_updates_action(entities["action"]))
+
         if is_pc_action(entities.get("action")):
             if not local and entities.get("fallback"):
                 return None  # Control mode is only for the local app; elsewhere this is chat.
@@ -518,7 +669,7 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
                 selected = switch_account(requested)
                 if voice_available and voice_assistant is not None:
                     return voice_assistant.switch_gmail_account(selected)
-                return f"Gmail account switched to {selected}. Restart JARVIS to connect it."
+                return f"Gmail account switched to {selected}. Restart JARVIS to connect it.{calendar_account_changed()}"
 
             if entities.get("action") == "reauthenticate_gmail":
                 if voice_available and voice_assistant is not None:
@@ -827,8 +978,11 @@ def chat(request: ChatRequest, http_request: Request):
 
     # Checked first: a "yes" is only recognized while a question is waiting.
     private = is_private_command(message)
+    local = is_local_gui(http_request)
+    if local:
+        checkins.touch()
     local_response = handle_text_local_command(
-        message, local=is_local_gui(http_request)
+        message, local=local
     )
     if local_response is not None:
         # Security targets and results stay out of the history, because the
@@ -845,7 +999,9 @@ def chat(request: ChatRequest, http_request: Request):
             },
         )
 
-    web_response = handle_text_web_command(message)
+    web_response = handle_text_memory_command(
+        message, local=local
+    ) or handle_text_web_command(message)
     if web_response is not None:
         if not isinstance(web_response, PageReply):
             text_conversation.add_user_message(message)
@@ -880,7 +1036,8 @@ def chat(request: ChatRequest, http_request: Request):
 
             memory_context = (
                 get_text_chat_memory_context(
-                    message
+                    message,
+                    local=local,
                 )
             )
 
@@ -933,6 +1090,8 @@ def chat(request: ChatRequest, http_request: Request):
 
             text_conversation.add_user_message(message)
             text_conversation.add_assistant_message(response_text)
+            if local:
+                personal.record(message, response_text)
 
             print(
                 "[JARVIS] Text response completed."
@@ -1284,52 +1443,6 @@ def request_sleep():
 
 
 # ============================================================
-# TIME-BASED WAKE GREETING
-# ============================================================
-
-def get_wake_greeting():
-
-    current_hour = datetime.now().hour
-
-    # --------------------------------------------------------
-    # MORNING
-    # 05:00 - 11:59
-    # --------------------------------------------------------
-
-    if 5 <= current_hour < 12:
-
-        return (
-            "Good morning, Sir. "
-            "All systems initialized. "
-            "What are you planning to do?"
-        )
-
-    # --------------------------------------------------------
-    # AFTERNOON
-    # 12:00 - 16:59
-    # --------------------------------------------------------
-
-    if 12 <= current_hour < 17:
-
-        return (
-            "Good afternoon, Sir. "
-            "All systems initialized. "
-            "What are you planning to do?"
-        )
-
-    # --------------------------------------------------------
-    # EVENING / NIGHT
-    # 17:00 - 04:59
-    # --------------------------------------------------------
-
-    return (
-        "Good evening, Sir. "
-        "All systems initialized. "
-        "What are you planning to do?"
-    )
-
-
-# ============================================================
 # SPEAK WAKE GREETING
 # ============================================================
 
@@ -1478,7 +1591,7 @@ def wake_jarvis(message):
     # Generate greeting.
     # --------------------------------------------------------
 
-    greeting = get_wake_greeting()
+    greeting = updates.ask()
 
     # --------------------------------------------------------
     # Publish greeting to GUI.
@@ -1503,6 +1616,7 @@ def wake_jarvis(message):
     speak_wake_greeting(
         greeting
     )
+    checkins.touch()
 
     # --------------------------------------------------------
     # Return to active listening.
@@ -1771,6 +1885,9 @@ def voice_worker():
             # ------------------------------------------------
 
             message = None
+
+            speak_announcements()
+            speak_checkin()
 
             with voice_lock:
 

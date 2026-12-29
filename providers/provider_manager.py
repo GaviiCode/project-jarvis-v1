@@ -697,6 +697,38 @@ class ProviderManager:
                 "No AI providers are available."
             ) from fallback_error
 
+    def ask_quietly(
+        self,
+        message,
+        system_prompt,
+    ):
+        """
+        A background request. Unlike chat(), it has no personality and
+        never changes the active provider, so it can't disturb a
+        conversation that is going on.
+        """
+
+        if self.manual_mode:
+            return self.active_provider.chat(
+                message,
+                system_prompt=system_prompt,
+            )
+
+        try:
+            return self.primary_provider.chat(
+                message,
+                system_prompt=system_prompt,
+            )
+
+        except Exception:
+            if not self.auto_switch:
+                raise
+
+        return self.fallback_provider.chat(
+            message,
+            system_prompt=system_prompt,
+        )
+
     # ============================================================
     # UNIVERSAL STREAMING
     # ============================================================
