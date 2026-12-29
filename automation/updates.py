@@ -1,4 +1,4 @@
-"""The updates April offers when she starts or wakes: today's mail, events and reminders."""
+"""The updates April offers when she starts or wakes: today's weather, mail, events and reminders."""
 
 from __future__ import annotations
 
@@ -10,9 +10,11 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from email.utils import parseaddr
 
+from automation import weather_commands
 from automation.calendar_auth import CalendarProblem
 from automation.calendar_commands import _and, _clock, _day, upcoming_events
 from automation.reminders import ReminderScheduler
+from automation.weather import WeatherProblem
 from config.gmail_accounts import gmail_service
 from memory import checkins
 
@@ -40,7 +42,7 @@ _REQUEST = (
 
 _lock = threading.Lock()
 _asked_until = 0.0
-# Mail and events being looked up while April greets, and until when they count.
+# Mail, events and weather being looked up while April greets, and until when they count.
 _ahead: tuple[float, list[Future]] | None = None
 
 
@@ -65,6 +67,7 @@ def ask() -> str:
     _forget_other_questions()
     pc_agent.forget_question()
     calendar_commands.forget_question()
+    weather_commands.forget_question()
     with _lock:
         _asked_until = time.monotonic() + QUESTION_SECONDS
     _look_ahead()
@@ -110,8 +113,8 @@ def handle_updates_action(action: str) -> str:
 # ------------------------------------------------------------
 
 def _look_up() -> list[Future]:
-    pool = ThreadPoolExecutor(2, thread_name_prefix="updates")
-    running = [pool.submit(_mail), pool.submit(upcoming_events)]
+    pool = ThreadPoolExecutor(3, thread_name_prefix="updates")
+    running = [pool.submit(_mail), pool.submit(upcoming_events), pool.submit(weather_commands.home_update)]
     pool.shutdown(wait=False)
     return running
 
@@ -125,19 +128,20 @@ def _look_ahead() -> None:
 
 
 def give_updates() -> str:
-    """Mail, then events, then reminders. A part that fails doesn't stop the others."""
+    """Weather at home, mail, events, then reminders. A part that fails doesn't stop the others."""
 
     global _ahead
     with _lock:
         ahead, _ahead = _ahead, None
     early = ahead is not None and time.monotonic() < ahead[0]
-    mail, events = ahead[1] if early else _look_up()
-    return "\n".join((
+    mail, events, outside = ahead[1] if early else _look_up()
+    return "\n".join(filter(None, (
+        _outcome(outside.result, "I couldn't check the weather.", weather_commands.home_update if early else None),
         # The internet may not have been back yet when the PC had just woken.
         _outcome(mail.result, "I couldn't check your mail.", _mail if early else None),
         _outcome(events.result, "I couldn't check your calendar.", upcoming_events if early else None),
         _outcome(_reminders, "I couldn't check your reminders."),
-    ))
+    )))
 
 
 def _outcome(get, failed: str, again=None) -> str:
@@ -146,7 +150,7 @@ def _outcome(get, failed: str, again=None) -> str:
     except Exception as error:
         if again is not None:
             return _outcome(again, failed)
-        if isinstance(error, CalendarProblem):
+        if isinstance(error, (CalendarProblem, WeatherProblem)):
             return str(error)
         print(f"[UPDATES] {failed} {type(error).__name__}")
         return failed

@@ -10,6 +10,8 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from ddgs import DDGS
 
+from automation import weather
+
 from mcp.server.mcpserver import MCPServer
 
 
@@ -568,6 +570,33 @@ def open_in_browser(url: str) -> str:
         return f"Sent to the default browser: {url}"
     except Exception as error:
         return f"Could not open the default browser: {type(error).__name__}: {error}"
+
+
+# ============================================================
+# WEATHER
+# ============================================================
+
+@mcp.tool()
+def get_weather(
+    place: str,
+    when: str = "",
+    units: str = "celsius",
+    topic: str = "",
+    name: str = "",
+) -> str:
+    """
+    Live weather and forecasts, up to 16 days ahead, for any place.
+
+    place: a town, landmark, postcode or "latitude, longitude".
+    when: empty for now, or words such as "tomorrow evening",
+        "on friday", "at 5 pm", "this weekend" or "next week".
+    units: "celsius" or "fahrenheit".
+    topic: empty for everything, or "rain", "snow", "wind",
+        "humidity", "sunrise" or "sunset".
+    name: what to call the place in the answer.
+    """
+
+    return weather.report(place, when, units, topic, name)
 
 
 # ============================================================

@@ -232,7 +232,8 @@ def test_missing_time_and_name_are_asked_for(google):
 
 def test_question_instead_of_a_name_is_not_used(google):
     say("add an event tomorrow at 3")
-    assert IntentParser().parse("what's the weather like").intent != "local_action"
+    intent = IntentParser().parse("what's the weather like")
+    assert not calendar_commands.is_calendar_action(intent.entities.get("action"))
     assert google.items == {}
 
 

@@ -27,13 +27,15 @@ from automation.web_commands import (
     shows_page_text,
 )
 from automation.web_commands import shutdown as shutdown_browser
-from automation import calendar_alerts, updates
+from automation import calendar_alerts, updates, weather
 from automation.calendar_commands import (
     account_changed as calendar_account_changed,
     handle_calendar_action,
     is_calendar_action,
 )
 from automation.updates import handle_updates_action, is_updates_action
+from automation.weather_commands import handle_weather_action, is_weather_action
+from automation.weather_commands import prepare as prepare_weather
 from api.security_routes import router as security_router
 from control.commands import handle_pc_action, is_pc_action
 from security.commands import (
@@ -401,6 +403,7 @@ def _start_calendar_alerts():
 def _start_memory():
 
     learner.start(provider_manager.ask_quietly)
+    weather.use_ai(provider_manager.ask_quietly)
     if voice_available:
         threading.Thread(target=watch_for_checkins, name="memory-checkins", daemon=True).start()
 
@@ -526,7 +529,10 @@ class PageReply(str):
     """A reply that quotes a page or the screen, or is about keys, and must stay out of the AI's history."""
 
 
-def handle_text_web_command(message: str) -> str | None:
+NAME_A_PLACE = "Please name a place, like 'weather in Paris'. Only the JARVIS app on this PC can use a home place."
+
+
+def handle_text_web_command(message: str, local: bool = False) -> str | None:
     """Execute web intents from GUI text chat before invoking the LLM."""
 
     try:
@@ -550,6 +556,12 @@ def handle_text_web_command(message: str) -> str | None:
         if not isinstance(arguments, dict):
             arguments = {}
 
+        # The home place is only for the app on this PC, and not for the AI.
+        arguments = dict(arguments)
+        at_home = arguments.pop("_jarvis_home", False)
+        if at_home and not local:
+            return PageReply(NAME_A_PLACE)
+
         if is_web_action("web", tool):
             reply = handle_web_action(tool, arguments)
             return PageReply(reply) if shows_page_text(tool, arguments) else reply
@@ -560,6 +572,12 @@ def handle_text_web_command(message: str) -> str | None:
         if voice_assistant.mcp_registry is None:
             return "Web access is not ready yet. Please try again in a moment."
 
+        if tool == "get_weather":
+            # Only the app on this PC may open a window here.
+            arguments = prepare_weather(arguments, show=local)
+            if isinstance(arguments, str):
+                return arguments
+
         registered = voice_assistant.mcp_registry.get_tool(
             "web",
             entities.get("tool", ""),
@@ -569,7 +587,8 @@ def handle_text_web_command(message: str) -> str | None:
             registered.name,
             arguments,
         )
-        return VoiceAssistant.format_mcp_result(result)
+        reply = VoiceAssistant.format_mcp_result(result)
+        return PageReply(reply) if at_home else reply
 
     except Exception as error:
         print(f"[WEB CHAT ERROR] {error}")
@@ -620,6 +639,18 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
             # hold text other people wrote.
             return PageReply(
                 handle_calendar_action(
+                    entities["action"], entities.get("arguments")
+                )
+            )
+
+        if is_weather_action(entities.get("action")):
+            if not local and entities["action"] == "weather_close_window":
+                return PageReply("Only the JARVIS app on this PC can do that.")
+            if not local:
+                return PageReply(NAME_A_PLACE)
+            # Where the user lives stays out of the AI's history.
+            return PageReply(
+                handle_weather_action(
                     entities["action"], entities.get("arguments")
                 )
             )
@@ -1001,7 +1032,7 @@ def chat(request: ChatRequest, http_request: Request):
 
     web_response = handle_text_memory_command(
         message, local=local
-    ) or handle_text_web_command(message)
+    ) or handle_text_web_command(message, local=local)
     if web_response is not None:
         if not isinstance(web_response, PageReply):
             text_conversation.add_user_message(message)

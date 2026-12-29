@@ -73,6 +73,8 @@ from automation.calendar_commands import (
 )
 from automation.gmail_auth import start_gmail_auth
 from automation.updates import handle_updates_action, is_updates_action
+from automation.weather_commands import handle_weather_action, is_weather_action
+from automation.weather_commands import prepare as prepare_weather
 from memory import checkins, personal
 from memory.conversation import ConversationMemory
 from automation.reminders import ReminderScheduler
@@ -2416,9 +2418,20 @@ class VoiceAssistant:
         )
 
         clean_arguments.pop(
+            "_jarvis_home",
+            None,
+        )
+
+        clean_arguments.pop(
             "_jarvis_label",
             None,
         )
+
+        if tool_name == "get_weather":
+            clean_arguments = prepare_weather(clean_arguments)
+            if isinstance(clean_arguments, str):
+                self._speak_and_finish(clean_arguments)
+                return clean_arguments
 
         # ==================================================
         # EXECUTE FIRST TOOL
@@ -2858,9 +2871,10 @@ class VoiceAssistant:
             response
         )
 
-        self._queue_speech(
-            response
-        )
+        # In parts, so that she starts after the first few words are ready
+        # instead of after the whole answer.
+        for part in self._speech_parts(response):
+            self._queue_speech(part)
 
         self._finish_tts_session()
 
@@ -4663,6 +4677,10 @@ class VoiceAssistant:
                 # Private, and invitations hold text other people wrote.
                 self._private_turn = True
                 response = handle_calendar_action(action, arguments)
+            elif is_weather_action(action):
+                # Where the user lives is private.
+                self._private_turn = True
+                response = handle_weather_action(action, arguments)
             elif is_updates_action(action):
                 # Private too, and senders choose their own names.
                 self._private_turn = True
@@ -4732,6 +4750,9 @@ class VoiceAssistant:
             ) and shows_page_text(
                 entities.get("tool"), entities.get("arguments")
             ):
+                self._private_turn = True
+            # So does weather that shows where the user lives.
+            if (entities.get("arguments") or {}).get("_jarvis_home"):
                 self._private_turn = True
 
         # ==================================================

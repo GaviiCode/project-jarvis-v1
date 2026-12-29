@@ -10,7 +10,7 @@ from providers.provider_manager import ProviderManager
 from commands.command_router import CommandRouter
 from core.config import Config
 from core.logger import Logger
-from automation import calendar_alerts
+from automation import calendar_alerts, weather
 from automation.calendar_commands import (
     account_changed as calendar_account_changed,
     handle_calendar_action,
@@ -18,6 +18,8 @@ from automation.calendar_commands import (
 )
 from memory import learner, personal
 from automation.updates import handle_updates_action, is_updates_action
+from automation.weather_commands import handle_weather_action, is_weather_action
+from automation.weather_commands import prepare as prepare_weather
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
 from automation.web_commands import (
     handle_web_action,
@@ -1834,6 +1836,7 @@ class JarvisEngine:
         calendar_alerts.start()
 
         learner.start(self.provider_manager.ask_quietly)
+        weather.use_ai(self.provider_manager.ask_quietly)
 
         print(
             "[ENGINE] Modules initialized."
@@ -2069,6 +2072,11 @@ class JarvisEngine:
 
             if is_calendar_action(action):
                 response = handle_calendar_action(action, arguments)
+                self._print_response(response)
+                return response
+
+            if is_weather_action(action):
+                response = handle_weather_action(action, arguments)
                 self._print_response(response)
                 return response
 
@@ -2400,9 +2408,20 @@ class JarvisEngine:
         )
 
         clean_arguments.pop(
+            "_jarvis_home",
+            None,
+        )
+
+        clean_arguments.pop(
             "_jarvis_label",
             None,
         )
+
+        if tool_name == "get_weather":
+            clean_arguments = prepare_weather(clean_arguments)
+            if isinstance(clean_arguments, str):
+                self._print_response(clean_arguments)
+                return clean_arguments
 
         print()
         print(

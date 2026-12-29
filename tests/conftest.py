@@ -43,3 +43,23 @@ def no_waiting_updates_offer(monkeypatch):
     # Greeting would otherwise read the user's own mail in the background.
     monkeypatch.setattr(updates, "_look_ahead", lambda: None)
     monkeypatch.setattr(updates, "_ahead", None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_weather(tmp_path, monkeypatch):
+    """Tests must never use the user's home place or the internet."""
+
+    from automation import weather, weather_commands, weather_window
+
+    def offline(*_, **__):
+        raise weather.httpx.ConnectError("no internet in tests")
+
+    monkeypatch.setattr(weather_commands, "settings_path", lambda: tmp_path / "weather.json")
+    monkeypatch.setattr(weather.httpx, "get", offline)
+    monkeypatch.setattr(weather, "PLACE_GAP_SECONDS", 0)
+    monkeypatch.setattr(weather_window, "show", lambda place: None)
+    monkeypatch.setattr(weather_window, "_window", None)
+    monkeypatch.setattr(weather, "_ask_ai", None)
+    weather._cache.clear()
+    weather._guesses.clear()
+    weather_commands.forget_question()

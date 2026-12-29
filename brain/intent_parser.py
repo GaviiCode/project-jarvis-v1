@@ -4,7 +4,7 @@ import re
 from brain.models import Intent
 from automation.browser import is_known_site, site_key
 from automation.browser_control import controller as browser_controller
-from automation import calendar_commands, updates
+from automation import calendar_commands, updates, weather_commands
 from automation.reminders import WHEN, parse_due_time, tidy_time_words
 from automation.youtube import is_youtube
 from automation.youtube_phrases import parse_youtube
@@ -150,6 +150,7 @@ class IntentParser:
         if command:
             pc_agent.forget_question()
             calendar_commands.forget_question()
+            weather_commands.forget_question()
             return Intent(intent="local_action", entities=command, confidence=0.99)
 
         # ----------------------------------------------------
@@ -163,6 +164,7 @@ class IntentParser:
         if command:
             pc_agent.forget_question()
             calendar_commands.forget_question()
+            weather_commands.forget_question()
             return Intent(intent="local_action", entities=command, confidence=0.99)
 
         # ----------------------------------------------------
@@ -172,6 +174,7 @@ class IntentParser:
         intent = self._parse_security(text)
         if intent:
             calendar_commands.forget_question()
+            weather_commands.forget_question()
             return intent
 
         # ----------------------------------------------------
@@ -184,8 +187,30 @@ class IntentParser:
         command = calendar_commands.parse_command(original)
         if command:
             pc_agent.forget_question()
+            weather_commands.forget_question()
             return Intent(intent="local_action", entities=command, confidence=0.99)
         unnamed_event = calendar_commands.forget_question()
+
+        # ----------------------------------------------------
+        # Weather
+        #
+        # Never left to the AI, which has no live weather and
+        # would make it up.
+        # ----------------------------------------------------
+
+        homeless_weather = weather_commands.forget_question()
+        command = weather_commands.parse_command(original)
+        if command is None and homeless_weather is not None:
+            command = weather_commands.parse_no(original)
+        if command:
+            pc_agent.forget_question()
+            if "action" in command:
+                return Intent(intent="local_action", entities=command, confidence=0.99)
+            return Intent(
+                intent="mcp_tool",
+                entities={"server": "web", "tool": "get_weather", "arguments": command["tool"]},
+                confidence=0.99,
+            )
 
         # ----------------------------------------------------
         # YouTube
@@ -326,6 +351,15 @@ class IntentParser:
 
         if unnamed_event:
             command = calendar_commands.parse_title(unnamed_event, original)
+            if command:
+                return Intent(intent="local_action", entities=command, confidence=0.9)
+
+        # ----------------------------------------------------
+        # The home place, when April just asked for it
+        # ----------------------------------------------------
+
+        if homeless_weather is not None:
+            command = weather_commands.parse_answer(homeless_weather, original)
             if command:
                 return Intent(intent="local_action", entities=command, confidence=0.9)
 

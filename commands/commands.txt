@@ -296,6 +296,15 @@ That's where this integration becomes really powerful.
 "Add a Meet link to my standup"
 "Alert me 15 minutes before events"
 
+🌦️ Weather commands
+
+"What's the weather in Paris?"
+"Will it rain tomorrow?"
+"Weather in Leh this weekend"
+"When is sunset in Oslo?"
+"Set my home to Pune"
+"Close the weather window"
+
 🧠 Memory commands
 
 "Remember that my favourite colour is blue"

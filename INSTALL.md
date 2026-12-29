@@ -304,10 +304,33 @@ sleeps. Say `Alert me 15 minutes before events` or `Turn calendar alerts off`.
 Calendar commands are understood on this PC, and events are not sent to the AI.
 `Disconnect my calendar` removes the sign-in from this PC.
 
+Weather
+
+April tells you the weather for any town, landmark or postcode, up to 16 days ahead. No key or
+setup is needed.
+
+`What's the weather in Tokyo on Friday?` or `Will it rain in Leh tomorrow morning?`
+
+`What's the temperature at the Taj Mahal in Fahrenheit?` or `When is sunset in Oslo?`
+
+The first time you name no place, April asks for your home place and saves it on this PC. Say
+`Set my home to Pune`, `What's my home place?` or `Forget my home place` at any time. She always
+says which place she found. The city is enough: she takes a wrong or misheard name as the closest real
+place, asking the AI what was meant, and picks the
+town in your home country when several share a name.
+
+Each answer also opens Google's forecast for that place in a window of its own. Say `Close the
+weather window` to close it. The next question replaces it.
+
+Place names go to OpenStreetMap (Nominatim and Photon) and Google, and map positions to Open-Meteo. Answers for your home place are not
+sent to the AI. The numbers are a forecast for that exact spot, so a thermometer there can differ a
+little. Open-Meteo is free for non-commercial use. Weather data by Open-Meteo.com (CC BY 4.0), places
+© OpenStreetMap contributors.
+
 Updates
 
 When April starts or wakes, she says good morning, afternoon or evening and asks whether you
-want all the updates. Say `Yes` and she tells you how many emails reached your inbox
+want all the updates. Say `Yes` and she tells you the weather at your home place, how many emails reached your inbox
 today and who sent them, your calendar events for the next 30 days, and your pending
 reminders. Say `No`, or just give another command, to skip them. `Give me my updates`
 works at any time. The updates are not sent to the AI.
