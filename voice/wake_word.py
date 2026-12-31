@@ -24,6 +24,44 @@ def is_wake_call(text):
     return bool(_WAKE_CALL_ONLY.fullmatch(normalized))
 
 
+NAMES = ("april", "jarvis")
+
+# "April" is also a month, and people talk about her: these are not calls.
+_BEFORE_A_MENTION = frozenset(
+    "in of last next this since until till by for from during before after about "
+    "to with told mid early late every my your his her their and or named called".split()
+)
+_AFTER_A_MENTION = re.compile(
+    r"(?:was|were|has|had|said|says|told|fools?|and (?:may|march)"
+    r"|is(?! (?:it|there|that|this|my))|\d+(?:st|nd|rd|th)|\d{4}|\d{1,2}$)\b"
+)
+_BEFORE_A_CALL = frozenset("hey hi hello ok okay yo so and please now".split())
+
+
+def _only_mentioned(words, index):
+    """True when the name at index is talked about, as in "in April"."""
+
+    return (
+        index > 0 and words[index - 1] in _BEFORE_A_MENTION
+    ) or bool(_AFTER_A_MENTION.match(" ".join(words[index + 1:])))
+
+
+def calls_by_name(text):
+    """True for "April, what's the time" and "what's the time, Jarvis"."""
+
+    words = re.sub(r"[^\w\s]", " ", str(text or "").lower()).split()
+    for index, word in enumerate(words):
+        if word not in NAMES:
+            continue
+        greeted = all(before in _BEFORE_A_CALL for before in words[:index])
+        mentioned = _only_mentioned(words, index)
+        if greeted and (not mentioned or words[index - 1:index] == ["and"]):
+            return True
+        if index == len(words) - 1 and not mentioned:
+            return True
+    return False
+
+
 class WakeWordDetector:
     """
     Natural JARVIS wake-intent detector.
@@ -199,6 +237,16 @@ class WakeWordDetector:
         if not normalized_phrase:
             return False
 
+        if normalized_phrase in NAMES:
+
+            words = normalized_text.split()
+
+            return any(
+                word == normalized_phrase
+                and not _only_mentioned(words, index)
+                for index, word in enumerate(words)
+            )
+
         return normalized_phrase in normalized_text
 
     # ========================================================
@@ -247,6 +295,10 @@ class WakeWordDetector:
             )
 
         except ValueError:
+
+            return False
+
+        if _only_mentioned(words, name_index):
 
             return False
 

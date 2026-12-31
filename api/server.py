@@ -17,6 +17,7 @@ from commands.groq_key_commands import (
     is_groq_key_action,
 )
 from config.groq_keys import hide_groq_keys
+from voice.attention import Attention
 from voice.audio import AudioNormalizer
 from voice.clap_detector import ClapWatcher
 from voice.wake_word import WakeWordDetector
@@ -220,6 +221,10 @@ def voice_request_pending():
     )
 
 
+# Tells speech meant for April from the user talking to someone else.
+attention = Attention()
+
+
 # Things to say that nobody asked for, such as calendar alerts. Only the voice
 # worker says them, so April never listens to her own voice.
 announcements = queue.Queue()
@@ -264,6 +269,7 @@ def speak_checkin():
             voice_state["response_stream"] = question
             voice_state["sequence"] += 1
         voice_assistant.speak_and_wait(question)
+        attention.spoke(question)
     except Exception as error:
         print(f"[MEMORY] Could not ask a question: {error}")
     finally:
@@ -293,6 +299,7 @@ def speak_announcements():
             voice_state["state"] = "speaking"
         try:
             voice_assistant.speak_and_wait(text)
+            attention.spoke(text)
         except Exception as error:
             print(f"[CALENDAR] Could not say an alert: {error}")
         finally:
@@ -1647,6 +1654,7 @@ def wake_jarvis(message):
     speak_wake_greeting(
         greeting
     )
+    attention.spoke(greeting)
     checkins.touch()
 
     # --------------------------------------------------------
@@ -1917,6 +1925,9 @@ def voice_worker():
 
             message = None
 
+            # True for a command that came together with the wake phrase.
+            addressed = False
+
             speak_announcements()
             speak_checkin()
 
@@ -2130,6 +2141,12 @@ def voice_worker():
                         f"'{command}'"
                     )
 
+                    if command and voice_assistant.last_speech_was_foreign():
+
+                        print("[WAKE] Ignored, not English.")
+
+                        continue
+
                     # ------------------------------------------------
                     # Wake JARVIS.
                     #
@@ -2164,6 +2181,8 @@ def voice_worker():
                     # ------------------------------------------------
 
                     message = command
+
+                    addressed = True
 
                     # ------------------------------------------------
                     # Re-read current sleeping state.
@@ -2229,6 +2248,32 @@ def voice_worker():
 
             if not message:
                 continue
+
+            # =================================================
+            # WAS IT SAID TO APRIL?
+            #
+            # Before the wake phrase is removed, because being
+            # called by name settles it.
+            # =================================================
+
+            if not addressed:
+
+                for_april, reason = attention.is_for_me(
+                    message,
+                    voice_assistant.conversation_memory.get_messages(),
+                )
+
+                print(
+                    f"[ATTENTION] {'Answering' if for_april else 'Ignored'}: "
+                    f"{reason}"
+                )
+
+                if not for_april:
+
+                    # The room isn't quiet, so don't start a check-in.
+                    checkins.touch()
+
+                    continue
 
             # =================================================
             # WAKE PHRASE WHILE ALREADY AWAKE
@@ -2353,6 +2398,11 @@ def voice_worker():
                 message = None
 
                 continue
+
+            attention.spoke(
+                response,
+                private=voice_assistant._private_turn,
+            )
 
             # =================================================
             # RESPONSE COMPLETE

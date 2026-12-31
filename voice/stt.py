@@ -159,6 +159,33 @@ class SpeechToText:
         print(f"[STT] Result: {text}")
         return text
 
+    # Whisper's score for English. Clear English sentences score above 0.89.
+    # Short or accented ones often score less, so those are only "unsure".
+    SURELY_ENGLISH = 0.85
+    SURELY_FOREIGN = 0.10
+    SURELY_FOREIGN_SHORT = 0.03
+    SHORT_CLIP = 16000 * 2.4  # about a second of speech plus the kept silence
+
+    def english_probability(self, audio):
+        """How likely the speech is English, from 0 to 1. Stays on this PC."""
+
+        _, _, scores = self.model.detect_language(np.asarray(audio, np.float32))
+        return float(dict(scores).get("en", 0.0))
+
+    def is_english(self, audio):
+        """True, False, or None when unsure."""
+
+        score = self.english_probability(audio)
+        short = len(audio) < self.SHORT_CLIP
+        foreign = self.SURELY_FOREIGN_SHORT if short else self.SURELY_FOREIGN
+        verdict = (
+            True if score >= self.SURELY_ENGLISH
+            else False if score < foreign
+            else None
+        )
+        print(f"[STT] English score {score:.2f} ({len(audio) / 16000:.1f} s)")
+        return verdict
+
     def recognize_quickly(self, audio, expected=None):
         """Return (text, confidence) for a short clip, faster than transcribe().
 
@@ -241,7 +268,9 @@ class CommandTranscriber:
                 f"{self.base.model_size}. Run scripts\\download_models.py to add it."
             )
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, check_language=False):
+        """check_language lets Groq name the language, and drops other ones."""
+
         audio = np.asarray(audio, dtype=np.float32)
         if audio.size == 0:
             return ""
@@ -259,7 +288,7 @@ class CommandTranscriber:
             and time.monotonic() >= self._skip_groq_until
         ):
             try:
-                text = self._ask_groq(audio, vocabulary)
+                text = self._ask_groq(audio, vocabulary, check_language)
                 print(f"[STT] Groq result: {text}")
                 return text
             except Exception as error:
@@ -273,9 +302,11 @@ class CommandTranscriber:
 
         return Groq(api_key=key, timeout=self.TIMEOUT, max_retries=0)
 
-    def _ask_groq(self, audio, vocabulary):
+    def _ask_groq(self, audio, vocabulary, check_language=False):
         recording = self._wav(audio)
         options = {"prompt": vocabulary} if vocabulary else {}
+        if not check_language:
+            options["language"] = "en"
         last_error = RuntimeError("No Groq API key can be used right now")
 
         # Limits are per model, so running out here doesn't affect chat, and
@@ -285,11 +316,14 @@ class CommandTranscriber:
                 result = self._make_client(key.value).audio.transcriptions.create(
                     file=("command.wav", recording),
                     model=self.GROQ_MODEL,
-                    language="en",
                     temperature=0,
                     response_format="verbose_json",
                     **options,
                 )
+                language = str(getattr(result, "language", None) or "en").lower()
+                if check_language and language not in ("en", "english"):
+                    print(f"[STT] Ignored, not English: {language}")
+                    return ""
                 return self._text(result, vocabulary)
             except Exception as error:
                 last_error = error

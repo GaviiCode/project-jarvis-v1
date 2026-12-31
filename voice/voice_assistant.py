@@ -90,6 +90,7 @@ from security.commands import handle_security_action, is_security_action
 from config.settings import (
     get_humor_level,
     get_interruption_settings,
+    get_speech_settings,
     set_humor_level,
 )
 
@@ -288,6 +289,10 @@ class VoiceAssistant:
     # ======================================================
     # INIT
     # ======================================================
+
+    # The latest recording, and whether the latest answer must stay private.
+    last_speech = None
+    _private_turn = False
 
     def __init__(
         self,
@@ -4435,6 +4440,30 @@ class VoiceAssistant:
     # LISTEN
     # ======================================================
 
+    def _is_english(self, speech):
+        """True, False, or None when unsure. True if it can't be checked."""
+
+        try:
+
+            if not get_speech_settings()["english_only"]:
+
+                return True
+
+            return self.stt.is_english(speech)
+
+        except Exception as error:
+
+            print(f"[STT] Could not check the language: {error}")
+
+            return True
+
+    def last_speech_was_foreign(self):
+        """Whether the latest recording was clearly not English."""
+
+        speech = self.last_speech
+
+        return speech is not None and self._is_english(speech) is False
+
     def listen(
         self,
         should_abort=None,
@@ -4485,6 +4514,25 @@ class VoiceAssistant:
             f"({len(speech) / 16000:.2f} seconds)"
         )
 
+        self.last_speech = speech
+
+        options = {}
+
+        if not local_only:
+
+            # Checked here first, so other languages never leave this PC.
+            english = self._is_english(speech)
+
+            if english is False:
+
+                print("[STT] Ignored, not English.")
+
+                return None
+
+            if english is None:
+
+                options["check_language"] = True
+
         print()
         print(
             "[STT] Transcribing..."
@@ -4498,7 +4546,8 @@ class VoiceAssistant:
                     if local_only
                     else self.command_stt
                 ).transcribe(
-                    speech
+                    speech,
+                    **options,
                 )
             )
 

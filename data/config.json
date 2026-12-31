@@ -22,6 +22,8 @@
     },
     "speech": {
         "engine": "groq",
+        "english_only": true,
+        "only_when_addressed": true,
         "vocabulary": []
     }
 }

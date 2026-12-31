@@ -217,10 +217,12 @@ DEFAULT_VOCABULARY = [
 
 
 def get_speech_settings():
-    """How commands become text: {"engine", "vocabulary"}.
+    """How commands become text, and which speech is ignored.
 
     engine "groq" sends recordings of commands to Groq; anything else keeps
     them on this PC. vocabulary lists the user's own names and words.
+    english_only ignores other languages. only_when_addressed ignores what
+    was said to someone else.
     """
 
     saved = load_config().get("speech", {})
@@ -231,6 +233,8 @@ def get_speech_settings():
     words = [str(word).strip() for word in words if str(word).strip()]
     return {
         "engine": "groq" if engine == "groq" else "local",
+        "english_only": saved.get("english_only", True) is not False,
+        "only_when_addressed": saved.get("only_when_addressed", True) is not False,
         # The user's words come first: only so many fit in the hint.
         "vocabulary": list(dict.fromkeys(words + DEFAULT_VOCABULARY))[:60],
     }

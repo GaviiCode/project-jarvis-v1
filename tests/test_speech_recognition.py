@@ -7,6 +7,7 @@ import unittest
 import wave
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -240,11 +241,73 @@ class TranscriberTests(unittest.TestCase):
         self.assertEqual(stt.transcribe(SPEECH), "next video")
 
 
+class LanguageTests(unittest.TestCase):
+    def scored(self, score, seconds=4):
+        stt = SpeechToText.__new__(SpeechToText)
+        stt.model = SimpleNamespace(
+            detect_language=lambda audio: ("pa", 0.9, [("pa", 0.9), ("en", score)])
+        )
+        return stt.is_english(np.zeros(int(16000 * seconds), np.float32))
+
+    def test_scores(self):
+        self.assertIs(self.scored(0.95), True)
+        self.assertIsNone(self.scored(0.5))
+        self.assertIs(self.scored(0.05), False)
+        self.assertIsNone(self.scored(0.05, seconds=2))  # "yes" must not be lost
+
+    def listen(self, english, enabled=True):
+        """Return (text, what the command transcriber was asked)."""
+
+        asked = []
+
+        def is_english(audio):
+            if isinstance(english, Exception):
+                raise english
+            return english
+
+        a = va.VoiceAssistant.__new__(va.VoiceAssistant)
+        a.capture = SimpleNamespace(listen=lambda *_: SPEECH)
+        a.stt = SimpleNamespace(is_english=is_english, transcribe=lambda audio: "April")
+        a.command_stt = SimpleNamespace(
+            transcribe=lambda audio, **options: asked.append(options) or "hi"
+        )
+        with patch.object(va, "get_speech_settings", lambda: {"english_only": enabled}):
+            self.assertEqual(a.listen(local_only=True), "April")
+            foreign = a.last_speech_was_foreign()
+            return a.listen(), asked, foreign
+
+    def test_other_languages_are_never_transcribed(self):
+        self.assertEqual(self.listen(False), (None, [], True))
+
+    def test_unsure_speech_is_checked_again(self):
+        self.assertEqual(self.listen(None), ("hi", [{"check_language": True}], False))
+
+    def test_english_a_failed_check_and_switched_off_work_as_before(self):
+        for arguments in ((True,), (OSError("broken"),), (False, False)):
+            self.assertEqual(self.listen(*arguments), ("hi", [{}], False))
+
+    def test_groq_names_the_language_only_when_asked(self):
+        make = TranscriberTests("setUp")
+        make.setUp()
+        self.addCleanup(make.doCleanups)
+        for language, expected in (("Punjabi", ""), ("English", "hello there")):
+            answer = reply("hello there")
+            answer.language = language
+            groq = FakeGroq(answer, answer)
+            stt = make.make(groq)
+            self.assertEqual(stt.transcribe(SPEECH, check_language=True), expected)
+            self.assertEqual(stt.transcribe(SPEECH), "hello there")
+            self.assertNotIn("language", groq.requests[0])
+            self.assertEqual(groq.requests[1]["language"], "en")
+
+
 class PrivacyTests(unittest.TestCase):
     def test_local_only_listening_never_uses_the_command_transcriber(self):
         a = va.VoiceAssistant.__new__(va.VoiceAssistant)
         a.capture = SimpleNamespace(listen=lambda *_: SPEECH)
-        a.stt = SimpleNamespace(transcribe=lambda audio: "from this pc")
+        a.stt = SimpleNamespace(
+            transcribe=lambda audio: "from this pc", is_english=lambda audio: True
+        )
         a.command_stt = SimpleNamespace(transcribe=lambda audio: "from groq")
         self.assertEqual(a.listen(local_only=True), "from this pc")
         self.assertEqual(a.listen(), "from groq")

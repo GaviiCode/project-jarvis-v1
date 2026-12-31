@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from voice.clap_detector import ClapDetector, ClapWatcher
-from voice.wake_word import WakeWordDetector, is_wake_call
+from voice.wake_word import WakeWordDetector, calls_by_name, is_wake_call
 
 RATE = 16000
 RNG = np.random.default_rng(1)
@@ -95,6 +95,27 @@ class WakeCallTests(unittest.TestCase):
             "Wake up call at nine", "The sun will rise and shine tomorrow",
         ):
             self.assertFalse(WakeWordDetector("april").detect(text), text)
+
+    def test_the_month_and_talk_about_her_are_not_calls(self):
+        for text in (
+            "My exam is in April", "We met last April", "April 5th is my birthday",
+            "April is the best month", "I told April about it", "Since April it's been hot",
+            "It is on April 12", "April was fun",
+        ):
+            self.assertFalse(WakeWordDetector("april").detect(text), text)
+            self.assertFalse(calls_by_name(text), text)
+
+    def test_calls_by_name(self):
+        for text in (
+            "April", "Jarvis, open Chrome", "Hey April what's the time",
+            "What's the time, Jarvis?", "April, is it raining", "Open Chrome, April.",
+            "Okay so April, play music", "And April, stop the music",
+        ):
+            self.assertTrue(calls_by_name(text), text)
+        for text in ("", "Open Chrome", "My friend Jarvis likes cars"):
+            self.assertFalse(calls_by_name(text), text)
+        for text in ("April", "April, open Chrome", "What's the time, April?"):
+            self.assertTrue(WakeWordDetector("april").detect(text), text)
 
     def test_command_after_the_call_is_kept(self):
         detector = WakeWordDetector("april")
