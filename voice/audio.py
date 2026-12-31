@@ -2,9 +2,12 @@
 import math
 import queue
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
+
+from voice import devices
 
 
 class Resampler:
@@ -70,6 +73,13 @@ class AudioNormalizer:
 
     # Silero VAD expects exactly 512 samples at 16 kHz.
     VAD_CHUNK_SIZE = 512
+
+    # A working microphone sends sound about 30 times a second.
+    LOST_AFTER_SECONDS = 5
+
+    # Some drivers send only zeros after the PC slept. So does a muted
+    # microphone, and opening that one again does no harm.
+    ONLY_ZEROS_SECONDS = 60
 
     def __init__(self, microphone_manager):
         self.microphone = microphone_manager
@@ -190,7 +200,85 @@ class AudioNormalizer:
         Output:
             Exactly 512 float32 samples at 16 kHz
             per yielded chunk.
+
+        Raises MicrophoneLost when the microphone stops sending sound. Ends
+        when the stream has to be opened again. Callers simply call it again.
         """
+
+        generation = devices.generation()
+
+        audio_queue = queue.Queue(
+            maxsize=50
+        )
+
+        with devices.microphone_stream(
+            lambda: self._stream_options(audio_queue)
+        ):
+
+            print(
+                "[AUDIO] Persistent microphone "
+                "stream started."
+            )
+
+            try:
+
+                yield from self._chunks(
+                    audio_queue,
+                    generation,
+                )
+
+            finally:
+
+                with self._buffer_lock:
+                    self._resample_buffer = np.empty(
+                        0,
+                        dtype=np.float32,
+                    )
+
+        print(
+            "[AUDIO] Microphone stream stopped."
+        )
+
+    def _chunks(self, audio_queue, generation):
+
+        last_sound = time.monotonic()
+
+        while generation == devices.generation():
+
+            try:
+
+                chunk = audio_queue.get(
+                    timeout=self.LOST_AFTER_SECONDS
+                )
+
+            except queue.Empty:
+
+                devices.request_refresh()
+
+                raise devices.MicrophoneLost(
+                    "The microphone stopped sending sound. "
+                    "Connecting to it again."
+                ) from None
+
+            yield chunk
+
+            now = time.monotonic()
+
+            if chunk.any():
+
+                last_sound = now
+
+            elif now - last_sound > self.ONLY_ZEROS_SECONDS:
+
+                print(
+                    "[AUDIO] The microphone is completely silent. "
+                    "Connecting to it again."
+                )
+
+                devices.request_refresh()
+
+    def _stream_options(self, audio_queue):
+        """Arguments for a stream that fills audio_queue."""
 
         info = self.get_device_info()
 
@@ -242,10 +330,6 @@ class AudioNormalizer:
         print(
             "[AUDIO] VAD chunk: "
             "512 samples"
-        )
-
-        audio_queue = queue.Queue(
-            maxsize=50
         )
 
         resampler = Resampler(
@@ -318,7 +402,7 @@ class AudioNormalizer:
                     f"{error}"
                 )
 
-        input_stream = sd.InputStream(
+        return dict(
             samplerate=native_rate,
             channels=channels,
             dtype="float32",
@@ -326,34 +410,3 @@ class AudioNormalizer:
             blocksize=block_size,
             callback=stream_callback,
         )
-
-        input_stream.start()
-
-        print(
-            "[AUDIO] Persistent microphone "
-            "stream started."
-        )
-
-        try:
-
-            while True:
-
-                chunk = audio_queue.get()
-
-                yield chunk
-
-        finally:
-
-            input_stream.stop()
-            input_stream.close()
-
-            with self._buffer_lock:
-                self._resample_buffer = np.empty(
-                    0,
-                    dtype=np.float32,
-                )
-
-            print(
-                "[AUDIO] Microphone stream stopped."
-            )
-

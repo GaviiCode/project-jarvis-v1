@@ -146,9 +146,10 @@ echo.
 echo [BACKEND] Starting FastAPI / Uvicorn...
 echo.
 
+REM keep_running.py starts the backend again if it ever crashes or freezes.
 REM /D sets the folder, so a relative path avoids quoting problems.
 start "JARVIS BACKEND" /D "%BACKEND_DIR%" cmd /k ^
-".venv\Scripts\python.exe -m uvicorn api.server:app --host %BACKEND_HOST% --port %BACKEND_PORT%"
+".venv\Scripts\python.exe scripts\keep_running.py api.server:app --host %BACKEND_HOST% --port %BACKEND_PORT%"
 
 echo [BACKEND] Process launched.
 echo.

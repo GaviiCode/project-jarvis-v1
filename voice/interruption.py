@@ -491,16 +491,16 @@ class InterruptionListener:
     def run(self, active, on_block=None):
         """Listen while active(). Returns the interrupting words, or None."""
 
-        import sounddevice as sd
+        from voice.devices import microphone_stream
 
-        with sd.InputStream(
+        with microphone_stream(lambda: dict(
             samplerate=RATE,
             channels=1,
             dtype="float32",
             blocksize=BLOCK,
             device=self.device,
             callback=self._callback,
-        ):
+        )):
             while active():
                 try:
                     block = self.queue.get(timeout=0.05)

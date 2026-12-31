@@ -411,6 +411,12 @@ directory or Python was not found:
 
 If the GUI cannot start, the launcher says why and JARVIS continues by voice.
 
+JARVIS stays on, awake or asleep, until you close the `JARVIS BACKEND` window. While it
+runs, Windows does not go to sleep by itself, but the screen may turn off. On battery this
+uses power, so keep the charger connected. If you put the PC to sleep yourself, JARVIS
+pauses and connects to the microphone again when the PC wakes. After a crash or a freeze it
+starts again by itself, and `.runtime\backend_restarts.log` says when and why.
+
 Backend:
 
 127.0.0.1:8000

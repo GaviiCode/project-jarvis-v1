@@ -1,3 +1,4 @@
+import os
 import queue
 import threading
 import time
@@ -18,6 +19,7 @@ from commands.groq_key_commands import (
 )
 from config.groq_keys import hide_groq_keys
 from voice.attention import Attention
+from voice import devices
 from voice.audio import AudioNormalizer
 from voice.clap_detector import ClapWatcher
 from voice.wake_word import WakeWordDetector
@@ -440,10 +442,12 @@ def _auto_start_voice_worker():
 
         return
 
-    pending_wake_event.set()
+    # Set by scripts/keep_running.py after a crash while April was asleep.
+    if not os.environ.get("JARVIS_START_ASLEEP"):
+        pending_wake_event.set()
 
     voice_thread = threading.Thread(
-        target=voice_worker,
+        target=run_voice,
         daemon=True,
         name="JARVIS-Voice-Worker",
     )
@@ -786,8 +790,20 @@ class HumorRequest(BaseModel):
 # HEALTH
 # ============================================================
 
+DRIVER_STUCK_SECONDS = 60
+
+
 @app.get("/health")
 def health():
+
+    # The sound driver can hang for good. scripts/keep_running.py then starts
+    # the backend again.
+    if devices.busy_seconds() > DRIVER_STUCK_SECONDS:
+
+        raise HTTPException(
+            status_code=503,
+            detail="The sound driver is not responding.",
+        )
 
     status = provider_manager.get_status()
 
@@ -1857,9 +1873,31 @@ def voice_process(
 # CONTINUOUS VOICE WORKER
 # ============================================================
 
-def voice_worker():
+VOICE_RESTART_SECONDS = 2
+
+
+def run_voice():
+    """Keep the voice worker going. A problem must not leave April deaf."""
 
     global voice_thread
+
+    try:
+
+        while True:
+
+            voice_worker()
+
+            if voice_stop_event.wait(VOICE_RESTART_SECONDS):
+                break
+
+            print("[VOICE] Starting the voice worker again.")
+
+    finally:
+
+        voice_thread = None
+
+
+def voice_worker():
 
     print()
     print("=" * 60)
@@ -2212,6 +2250,12 @@ def voice_worker():
                     "[VOICE] Waiting for command..."
                 )
 
+                with voice_lock:
+
+                    if voice_state["state"] == "error":
+
+                        voice_state["state"] = "listening"
+
                 try:
 
                     message = (
@@ -2235,6 +2279,8 @@ def voice_worker():
                         voice_state["error"] = str(error)
 
                     message = None
+
+                    time.sleep(1)
 
                     continue
 
@@ -2494,8 +2540,6 @@ def voice_worker():
 
             voice_state["wake_listening"] = False
 
-        voice_thread = None
-
         print(
             "[VOICE] Continuous voice worker stopped."
         )
@@ -2574,7 +2618,7 @@ def start_voice():
         voice_state["wake_listening"] = True
 
     voice_thread = threading.Thread(
-        target=voice_worker,
+        target=run_voice,
         daemon=True,
         name="JARVIS-Voice-Worker",
     )
@@ -2662,7 +2706,7 @@ def stop_voice():
             voice_stop_event.clear()
 
         voice_thread = threading.Thread(
-            target=voice_worker,
+            target=run_voice,
             daemon=True,
             name="JARVIS-Voice-Worker",
         )
@@ -2742,7 +2786,7 @@ def wake_voice():
             voice_state["wake_listening"] = True
 
         voice_thread = threading.Thread(
-            target=voice_worker,
+            target=run_voice,
             daemon=True,
             name="JARVIS-Voice-Worker",
         )

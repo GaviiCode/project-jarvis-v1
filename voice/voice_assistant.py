@@ -16,6 +16,7 @@ import winsound
 
 from voice.microphone import MicrophoneManager
 from voice.audio import AudioNormalizer
+from voice.devices import find_microphone, microphone_stream
 from voice.vad import VoiceActivityDetector
 from voice.speech_capture import SpeechCapture
 from voice.stt import CommandTranscriber, SpeechToText
@@ -3045,7 +3046,12 @@ class VoiceAssistant:
 
     def _get_interrupt_device(self):
 
-        active = self.active_microphone
+        # Looked up each time: its number changes when devices come and go.
+        manager = getattr(self, "microphone", None)
+
+        active = (
+            find_microphone(manager) if manager else None
+        ) or self.active_microphone
 
         if not isinstance(
             active,
@@ -3159,10 +3165,6 @@ class VoiceAssistant:
             time.monotonic()
         )
 
-        device = (
-            self._get_interrupt_device()
-        )
-
         # Fixed for this thread's lifetime, so it still applies to audio
         # transcribed just after playback ends.
         overheard = self.overheard_callback
@@ -3191,7 +3193,7 @@ class VoiceAssistant:
 
         try:
 
-            with sd.InputStream(
+            with microphone_stream(lambda: dict(
                 samplerate=(
                     self.INTERRUPT_SAMPLE_RATE
                 ),
@@ -3202,9 +3204,9 @@ class VoiceAssistant:
                 blocksize=(
                     self.INTERRUPT_BLOCK_SIZE
                 ),
-                device=device,
+                device=self._get_interrupt_device(),
                 callback=callback,
-            ):
+            )):
 
                 while (
                     not self.interrupt_listener_stop
@@ -3839,6 +3841,15 @@ class VoiceAssistant:
 
                         pass
 
+                with self.playback_condition:
+
+                    self.playback_finished_id = max(
+                        self.playback_finished_id,
+                        current_id,
+                    )
+
+                    self.playback_condition.notify_all()
+
                 continue
 
             if audio_file:
@@ -3933,8 +3944,9 @@ class VoiceAssistant:
 
             with self.playback_condition:
 
-                self.playback_finished_id = (
-                    current_id
+                self.playback_finished_id = max(
+                    self.playback_finished_id,
+                    current_id,
                 )
 
                 self.playback_condition.notify_all()
@@ -4415,6 +4427,22 @@ class VoiceAssistant:
                 and not self.tts_shutdown.is_set()
                 and not self.interrupt_event.is_set()
             ):
+
+                # A chunk can be thrown away by an interruption that is
+                # already over. Nobody will deliver it, so without this
+                # April would wait for it forever.
+                if (
+                    self.synthesis_queue.unfinished_tasks == 0
+                    and self.next_playback_id <= target_id
+                    and self.next_playback_id
+                    not in self.pending_audio
+                ):
+
+                    self.pending_audio[
+                        self.next_playback_id
+                    ] = None
+
+                    self.playback_condition.notify_all()
 
                 self.playback_condition.wait(
                     timeout=0.05
