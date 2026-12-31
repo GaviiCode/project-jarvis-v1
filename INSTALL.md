@@ -7,7 +7,7 @@ You need one file: `Install-JARVIS.bat`.
 1. Put it in the folder where JARVIS should live, for example `D:\Apps`. Avoid
    folders that sync with OneDrive.
 2. Double-click it. It creates a `JARVIS` folder next to itself.
-3. Sign in to GitHub when the browser opens, then answer the setup questions.
+3. Sign in to GitHub if the browser asks, then answer the setup questions.
 4. Add a Groq or Gemini API key to `.env` when setup offers to open it.
 5. Double-click JARVIS on the desktop.
 
@@ -15,9 +15,9 @@ Run the same file again to update or repair that folder.
 
 Inviting someone
 
-Both repositories are private, so invite their GitHub account to each one, under
-Settings > Collaborators: `project-jarvis-v1` and `holo-listener-aid`. They must
-accept both invitations before installing.
+This is only needed for a private repository. Invite their GitHub account under
+Settings > Collaborators, for `project-jarvis-v1`, `holo-listener-aid` or both. They
+must accept each invitation before installing.
 
 If Windows shows a warning
 
@@ -47,8 +47,12 @@ The setup script automatically downloads the GUI source into the project’s
 If a `holo-listener-aid` folder already exists beside the backend, setup uses it
 and does not move or delete it.
 
-The backend and GUI repositories are private. The GitHub account signed in to Git
-on the new PC needs access to both. Setup opens a GitHub sign-in when needed.
+Running setup again also updates the GUI in `.dependencies`, unless you have edited
+it. If the GUI cannot be installed, setup finishes without it and says why. JARVIS
+still works by voice, but typed chat and the panels need the GUI.
+
+If a repository is private, the GitHub account signed in to Git on the new PC needs
+access to it. Setup opens a GitHub sign-in when needed.
 
 To use a different GUI repository, set `JARVIS_GUI_REPOSITORY` before running
 setup. The default is the official `GaviiCode/holo-listener-aid` repository.
@@ -397,6 +401,15 @@ Start
 Run:
 
 start_jarvis.bat
+
+If it says the launcher is not inside a complete JARVIS folder, or that the GUI
+directory or Python was not found:
+
+- Start JARVIS from the desktop shortcut, or from the folder where it was installed.
+  Do not copy `start_jarvis.bat` elsewhere; it needs the files beside it.
+- If setup did not end with "APRIL IS READY", run `setup.bat` in that folder again.
+
+If the GUI cannot start, the launcher says why and JARVIS continues by voice.
 
 Backend:
 

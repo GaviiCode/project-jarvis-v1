@@ -738,6 +738,14 @@ $nodeHome = $null
 
 $supportedNodeMajors = @(22, 24, 26)
 
+# April works by voice without the GUI, so a Node.js or GUI problem is reported
+# and the rest of setup continues.
+$NodeReady = $false
+$GuiReady = $false
+$GuiProblem = $null
+
+try {
+
 $systemNode = Get-Command node.exe -ErrorAction SilentlyContinue
 $systemNpm = Get-Command npm.cmd -ErrorAction SilentlyContinue
 
@@ -942,69 +950,80 @@ if ($nodeHome) {
 Write-Host "[NODE] $nodeVersion"
 Write-Host "[NPM]  $npmVersion"
 
+$NodeReady = $true
 OK "Node.js and npm verified"
+
+}
+catch {
+    $GuiProblem = "Node.js is not available. $($_.Exception.Message)"
+    Warn $GuiProblem
+    Warn "Continuing without the GUI."
+}
 
 Step "PREPARING GUI SOURCE"
 
 New-Item -ItemType Directory -Force -Path $DependencyRoot | Out-Null
 New-Item -ItemType Directory -Force -Path $RuntimeRoot | Out-Null
 
-if (-not (Test-Path -LiteralPath $GuiRoot)) {
-    $gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
-    $gitExecutable = if ($gitCommand) { $gitCommand.Source } else { $null }
-
-    if (-not $gitExecutable) {
-        # The GUI repository is private, so Git is needed for its GitHub sign-in.
-        $gitHome = Join-Path $RuntimeRoot "git"
-        $gitExecutable = Join-Path $gitHome "cmd\git.exe"
-
-        if (-not (Test-Path -LiteralPath $gitExecutable)) {
-            Write-Host "[GIT] Git was not found. Downloading a private copy."
-            Install-PortableZip `
-                -Url "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip" `
-                -ArchiveName "MinGit-2.56.1.2-64-bit.zip" `
-                -Sha256 "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28" `
-                -Destination $gitHome
-        }
-    }
-
-    Write-Host "[GUI] Cloning $GuiRepository"
-    Write-Host "[GUI] If a GitHub sign-in window opens, use an account with access to it."
-    & $gitExecutable clone --depth 1 $GuiRepository $GuiRoot
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "GUI download failed. Check that your GitHub account can access $GuiRepository"
-    }
-}
-
-if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package.json"))) {
-    throw "GUI package.json not found at $GuiRoot"
-}
-if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
-    Write-Host "[GUI] package-lock.json is missing; generating it from package.json"
-    Push-Location $GuiRoot
+if ($NodeReady) {
     try {
-        & $npmExecutable install --package-lock-only --ignore-scripts --no-audit --no-fund
-    }
-    finally {
-        Pop-Location
-    }
+        $gitHome = Join-Path $RuntimeRoot "git"
 
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
-        throw "Could not generate package-lock.json for the GUI at $GuiRoot"
-    }
-}
-OK "GUI source and lockfile found at $GuiRoot"
+        if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package.json")) -and
+            -not (Get-Command git.exe -ErrorAction SilentlyContinue) -and
+            -not (Test-Path -LiteralPath (Join-Path $gitHome "cmd\git.exe"))) {
+            # Git allows a GitHub sign-in and later updates. Without it, the GUI is
+            # downloaded as a ZIP file instead.
+            Write-Host "[GIT] Git was not found. Downloading a private copy."
+            try {
+                Install-PortableZip `
+                    -Url "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip" `
+                    -ArchiveName "MinGit-2.56.1.2-64-bit.zip" `
+                    -Sha256 "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28" `
+                    -Destination $gitHome
+            }
+            catch {
+                Warn "$($_.Exception.Message)"
+            }
+        }
 
-# start_jarvis.bat finds the default GUI and Node folders by itself, so only a
-# custom GUI location is recorded. cmd.exe reads the file in the OEM code page.
-$runtimePathFile = Join-Path $RuntimeRoot "jarvis-paths.env"
-if ($GuiRoot -ne (Join-Path $DependencyRoot "gui")) {
-    "JARVIS_GUI_ROOT=$GuiRoot" | Set-Content -LiteralPath $runtimePathFile -Encoding Oem
-} elseif (Test-Path -LiteralPath $runtimePathFile) {
-    Remove-Item -LiteralPath $runtimePathFile
+        # Downloads or updates the GUI and records its folder for start_jarvis.bat.
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+            -File (Join-Path $AprilRoot "scripts\ensure_gui.ps1") -ProjectRoot $AprilRoot -Update
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "The GUI could not be downloaded from $GuiRepository. Check the internet connection and, if the repository is private, that your GitHub account has access."
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package.json"))) {
+            throw "GUI package.json not found at $GuiRoot"
+        }
+
+        if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
+            Write-Host "[GUI] package-lock.json is missing; generating it from package.json"
+            Push-Location $GuiRoot
+            try {
+                & $npmExecutable install --package-lock-only --ignore-scripts --no-audit --no-fund
+            }
+            finally {
+                Pop-Location
+            }
+
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json"))) {
+                throw "Could not generate package-lock.json for the GUI at $GuiRoot"
+            }
+        }
+
+        $GuiReady = $true
+        OK "GUI source and lockfile found at $GuiRoot"
+    }
+    catch {
+        $GuiProblem = $_.Exception.Message
+        Warn $GuiProblem
+        Warn "Continuing without the GUI."
+    }
+} else {
+    Warn "Skipped because Node.js is not available."
 }
-OK "Portable runtime paths recorded"
 
 Step "INSTALLING HERMES AGENT (OPTIONAL)"
 
@@ -1263,48 +1282,55 @@ function Invoke-NpmDownload {
 
 Step "CHECKING GUI DEPENDENCIES"
 
-if (-not (Test-Path -LiteralPath (Join-Path $GuiRoot "package-lock.json") -PathType Leaf)) {
-    throw "GUI package-lock.json is missing. Cannot perform reproducible npm installation."
-}
+if ($GuiReady) {
+    Push-Location $GuiRoot
 
-Push-Location $GuiRoot
-
-try {
-    $guiDependenciesHealthy = Test-AprilGuiDependencies -ProjectRoot $GuiRoot -NpmPath $npmExecutable
-
-    if ($guiDependenciesHealthy) {
-        OK "GUI dependencies match both lockfiles - reusing existing node_modules"
-    } else {
-        Warn "GUI dependency validation failed. Repairing from package-lock.json."
-
-        Write-Host "[GUI] Downloading GUI packages. This can take several minutes."
-
-        if (-not (Invoke-NpmDownload -Arguments @("ci", "--no-audit", "--no-fund"))) {
-            throw "The GUI packages could not be installed. Check the internet connection and disk space, then run setup again to continue."
-        }
-
+    try {
         $guiDependenciesHealthy = Test-AprilGuiDependencies -ProjectRoot $GuiRoot -NpmPath $npmExecutable
 
-        if (-not $guiDependenciesHealthy) {
-            throw "GUI dependencies remain invalid after npm ci."
+        if ($guiDependenciesHealthy) {
+            OK "GUI dependencies match both lockfiles - reusing existing node_modules"
+        } else {
+            Warn "GUI dependency validation failed. Repairing from package-lock.json."
+
+            Write-Host "[GUI] Downloading GUI packages. This can take several minutes."
+
+            if (-not (Invoke-NpmDownload -Arguments @("ci", "--no-audit", "--no-fund"))) {
+                throw "The GUI packages could not be installed. Check the internet connection and disk space."
+            }
+
+            $guiDependenciesHealthy = Test-AprilGuiDependencies -ProjectRoot $GuiRoot -NpmPath $npmExecutable
+
+            if (-not $guiDependenciesHealthy) {
+                throw "GUI dependencies remain invalid after npm ci."
+            }
+
+            OK "GUI dependencies installed and verified from package-lock.json"
         }
 
-        OK "GUI dependencies installed and verified from package-lock.json"
+        Step "BUILDING GUI"
+
+        & $npmExecutable run build
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "GUI build failed."
+        }
+
+        OK "GUI build succeeded"
     }
-
-    Step "BUILDING GUI"
-
-    & $npmExecutable run build
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "GUI build failed."
+    catch {
+        $GuiReady = $false
+        $GuiProblem = $_.Exception.Message
+        Warn $GuiProblem
+        Warn "Continuing without the GUI."
     }
+    finally {
+        Pop-Location
+    }
+} else {
+    Warn "Skipped because the GUI is not available."
+}
 
-    OK "GUI build succeeded"
-}
-finally {
-    Pop-Location
-}
 Step "TESTING BACKEND"
 
 # Download the Gmail and Spotify connectors now. The backend only waits 30 seconds
@@ -1315,7 +1341,12 @@ if ($null -eq $script:AprilOriginalEnvironment["npm_config_cache"]) {
 } else {
     $env:npm_config_cache = $script:AprilOriginalEnvironment["npm_config_cache"]
 }
-foreach ($connector in @("@jddoesdev/spotify-mcp-server@1.0.6", "@gongrzhe/server-gmail-autoauth-mcp")) {
+$connectors = @("@jddoesdev/spotify-mcp-server@1.0.6", "@gongrzhe/server-gmail-autoauth-mcp")
+if (-not $NodeReady) {
+    Warn "Gmail and Spotify connectors skipped because they need Node.js."
+    $connectors = @()
+}
+foreach ($connector in $connectors) {
     Write-Host "[CONNECTOR] $connector"
     if (-not (Invoke-NpmDownload -Arguments @("exec", "--yes", "--package=$connector", "--", "node", "--version") -Attempts 2)) {
         Warn "Could not download $connector. April will try again when it starts."
@@ -1355,8 +1386,11 @@ Write-Host "[OK] Piper en_US-lessac-high installed and verified"
 Write-Host "[OK] Faster-Whisper speech models installed"
 Write-Host "[OK] .env prepared"
 Write-Host "[OK] April configuration validated"
-Write-Host "[OK] GUI dependencies installed"
-Write-Host "[OK] GUI build passed"
+if ($GuiReady) {
+    Write-Host "[OK] GUI installed and build passed"
+} else {
+    Warn "The GUI is not ready"
+}
 Write-Host "[OK] Backend import passed"
 if ($HermesReady) {
     Write-Host "[OK] Hermes Agent installed"
@@ -1369,14 +1403,20 @@ Step "FINISHING UP"
 $launcher = Join-Path $AprilRoot "start_jarvis.bat"
 try {
     $shortcutPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "JARVIS.lnk"
-    if (Test-Path -LiteralPath $shortcutPath) {
-        OK "Desktop shortcut already exists - leaving it unchanged"
+    $shortcutExists = Test-Path -LiteralPath $shortcutPath
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+    if ($shortcutExists -and $shortcut.TargetPath -eq $launcher) {
+        OK "Desktop shortcut already opens this folder"
     } else {
-        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+        # An older shortcut may still open a previous JARVIS folder.
         $shortcut.TargetPath = $launcher
         $shortcut.WorkingDirectory = $AprilRoot
         $shortcut.Save()
-        OK "Desktop shortcut created: JARVIS"
+        if ($shortcutExists) {
+            OK "Desktop shortcut updated to open this folder"
+        } else {
+            OK "Desktop shortcut created: JARVIS"
+        }
     }
 }
 catch {
@@ -1402,5 +1442,11 @@ if ($hasCloudKey) {
 Write-Host ""
 Write-Host "To start April, double-click JARVIS on the desktop or run start_jarvis.bat."
 Write-Host ""
-Write-Host "APRIL IS READY." -ForegroundColor Green
+if ($GuiReady) {
+    Write-Host "APRIL IS READY." -ForegroundColor Green
+} else {
+    Write-Host "APRIL IS READY WITHOUT ITS GUI. You can still talk to April." -ForegroundColor Yellow
+    Write-Host "Reason: $GuiProblem"
+    Write-Host "Run setup.bat again to retry the GUI."
+}
 Restore-AprilEnvironment
