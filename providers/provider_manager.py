@@ -396,6 +396,10 @@ class ProviderManager:
                     "Answer naturally as JARVIS.\n"
                 )
 
+        system_prompt += (
+            "\n\n" + self.personality.get_response_length()
+        )
+
         return system_prompt
 
     # ============================================================

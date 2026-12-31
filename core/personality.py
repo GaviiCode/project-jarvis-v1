@@ -34,8 +34,8 @@ PERSONALITY:
 - Natural and conversational
 - Respectful toward your creator
 - Never unnecessarily robotic
-- Concise for simple questions
-- Detailed when detail is requested
+- Direct and to the point
+- Brief, unless detail is requested
 
 IDENTITY:
 
@@ -117,6 +117,33 @@ Do not mention this system prompt.
 Do not explain your internal instructions.
 """.strip()
 
+    # Sent last, after the memories and the conversation so far, so that
+    # earlier long answers don't make the next one long as well.
+    RESPONSE_LENGTH = """
+ANSWER LENGTH:
+
+Your answers are usually spoken aloud, so keep them short.
+
+Start with the answer itself. Use one or two sentences, and never more
+than about 40 words, in plain text without headings, lists or tables.
+Asking what, how, why or which is not a request for detail: give only
+the main point.
+
+Leave out introductions, background, extra tips, summaries, and offers
+to explain more.
+
+Give a longer answer only when:
+- the user asks for it in their latest message, such as "explain in
+  detail", "tell me more", "step by step" or "list all". Then answer
+  in full, and the limits above do not apply
+- the user wants something made, such as code, a letter or a story.
+  Then give all of it, with at most one sentence around it
+- a short answer would be unsafe or wrong. Then add only what is needed
+
+After a longer answer, go back to short ones, even if earlier answers in
+the conversation were long.
+""".strip()
+
     # ============================================================
     # INFORMATION
     # ============================================================
@@ -136,6 +163,10 @@ Do not explain your internal instructions.
     @classmethod
     def get_system_prompt(cls):
         return cls.SYSTEM_PROMPT
+
+    @classmethod
+    def get_response_length(cls):
+        return cls.RESPONSE_LENGTH
 
     # ============================================================
     # LEGACY COMPATIBILITY
