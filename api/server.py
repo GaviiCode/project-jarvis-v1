@@ -1,10 +1,14 @@
 import os
 import queue
+import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Literal
+from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -13,6 +17,8 @@ from providers.provider_manager import ProviderManager
 from brain.intent_parser import IntentParser
 
 from voice.voice_assistant import VoiceAssistant
+from attachments import library as attachments
+from attachments.reader import FileProblem
 from commands.groq_key_commands import (
     handle_groq_key_action,
     is_groq_key_action,
@@ -760,6 +766,8 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
 
 class ChatRequest(BaseModel):
     message: str
+    # Ids of attached files the question may be about.
+    files: list[str] = []
 
 
 class VoiceProcessRequest(BaseModel):
@@ -1019,10 +1027,101 @@ def enable_auto_mode():
 # TEXT CHAT
 # ============================================================
 
+# ============================================================
+# ATTACHED FILES
+# ============================================================
+
+# Shrinking several videos at once would slow the whole PC down.
+_reading_files = threading.Semaphore(2)
+
+
+def only_local_gui(request: Request) -> None:
+
+    if not is_local_gui(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the local JARVIS app can do this.",
+        )
+
+
+def _read_attachment(path, name):
+
+    with _reading_files:
+        return attachments.add(path, name)
+
+
+@app.post("/files")
+async def attach_file(request: Request):
+    """Keep one file. The body is the file, and X-File-Name its encoded name."""
+
+    only_local_gui(request)
+    name = unquote(request.headers.get("x-file-name", "")) or "file"
+    handle, temporary = tempfile.mkstemp(prefix="jarvis-file-")
+    path = Path(temporary)
+    try:
+        size = 0
+        with os.fdopen(handle, "wb") as file:
+            async for part in request.stream():
+                size += len(part)
+                if size > attachments.MAX_FILE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="That file is larger than 1 GB.",
+                    )
+                await run_in_threadpool(file.write, part)
+        attached = await run_in_threadpool(_read_attachment, path, name)
+        return attached.describe()
+    except FileProblem as problem:
+        raise HTTPException(status_code=422, detail=str(problem)) from None
+    finally:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            print(f"[FILES] Could not delete a temporary copy: {error}")
+
+
+@app.get("/files")
+def list_files(http_request: Request):
+
+    only_local_gui(http_request)
+    return {"files": [item.describe() for item in attachments.attached()]}
+
+
+@app.delete("/files/{file_id}")
+def remove_file(file_id: str, http_request: Request):
+
+    only_local_gui(http_request)
+    return {"removed": attachments.remove(file_id)}
+
+
+def answer_about_files(message, files):
+    """A reply that arrives once the files have been looked at."""
+
+    def generate():
+        yield attachments.ask(message, provider_manager, files)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @app.post("/chat")
 def chat(request: ChatRequest, http_request: Request):
 
     message = request.message.strip()
+
+    files = []
+    if request.files and is_local_gui(http_request):
+        files = attachments.chosen(request.files)
+        if not files:
+            return answer_about_files(message, files)
+        if not message:
+            message = attachments.NO_QUESTION
 
     if not message:
 
@@ -1036,6 +1135,15 @@ def chat(request: ChatRequest, http_request: Request):
     local = is_local_gui(http_request)
     if local:
         checkins.touch()
+
+    # A question sent with new files is about them, whatever its words. Later
+    # ones may also be ordinary commands, unless they clearly mean the files.
+    if local and not private and hide_groq_keys(message) == message and (
+        any(not item.asked for item in files)
+        or attachments.is_about_files(message)
+    ):
+        return answer_about_files(message, files or None)
+
     local_response = handle_text_local_command(
         message, local=local
     )
@@ -1069,6 +1177,9 @@ def chat(request: ChatRequest, http_request: Request):
                 "X-Accel-Buffering": "no",
             },
         )
+
+    if files:
+        return answer_about_files(message, files)
 
     def generate():
 

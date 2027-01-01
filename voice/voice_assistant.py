@@ -65,6 +65,7 @@ from config.gmail_accounts import (
     clear_active_credentials,
     switch_account,
 )
+from attachments import library as attachments
 from automation import google_calendar
 from automation.calendar_auth import CalendarProblem
 from automation.calendar_commands import (
@@ -4715,6 +4716,31 @@ class VoiceAssistant:
 
             self.running = False
 
+            return response
+
+        # ==================================================
+        # ATTACHED FILES
+        # ==================================================
+
+        if attachments.is_about_files(message):
+
+            # What a file says stays out of the AI's chat history.
+            self._private_turn = True
+
+            response = attachments.ask(
+                message,
+                self.provider_manager,
+                spoken=True,
+            )
+
+            if self.interrupt_event.is_set():
+                self._handle_interruption()
+                return None
+
+            self._emit_response_chunk(response)
+            for part in self._speech_parts(response):
+                self._queue_speech(part)
+            self._finish_tts_session()
             return response
 
         # ==================================================

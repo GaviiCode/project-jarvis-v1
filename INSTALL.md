@@ -198,6 +198,29 @@ windows, add words from their titles to `data/config.json`:
 Apps running as administrator can't be controlled. `data/pc_control.log` lists what
 was done, without pictures or typed text.
 
+Pictures, music, video and documents
+
+Attach files with the + button, drop them on the window, or paste a picture. Then type or
+say a question about them. This needs `GEMINI_API_KEY`.
+
+- Pictures: PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC.
+- Sound: MP3, WAV, M4A, FLAC, OGG, WMA and more. April hears the music itself, not only words.
+- Video: MP4, MOV, MKV, WebM, AVI and more. April sees up to 24 pictures from it, and its sound.
+- Documents: PDF (also scanned), Word, Excel, PowerPoint, OpenDocument, EPUB, RTF, email, web
+  pages, and any text or code file. For `.doc`, `.xls` and `.ppt`, save as the newer format first.
+
+`What's in this picture?`, `Summarize this document`, `What instruments are in this song?`
+
+By voice, say what you mean, such as "this picture" or "the document". Files stay attached for
+more questions until you remove them with the x, close JARVIS, or leave them alone for two hours.
+
+Attached files are sent to Google Gemini when you ask about them. On the free plan Google may use
+them to improve its products, so don't attach anything you wouldn't share. If Gemini is unavailable,
+the text of documents and the words of recordings go to your usual AI instead (recordings are
+turned into text by Groq). If you picked Ollama yourself, documents that hold only text stay on this
+PC. The models can be changed in `data/config.json`:
+`"files": {"models": ["gemini-3.8-flash", "gemini-3.5-flash-lite"]}`.
+
 How April hears you
 
 While April is awake, each thing she hears is sent to Groq to be turned into text.
