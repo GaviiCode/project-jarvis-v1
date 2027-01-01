@@ -462,8 +462,9 @@ OAuth tokens
 API keys
 machine-specific caches
 
-The setup script recreates the Python environment and GUI dependencies. During
-setup it also asks once whether to register `APRIL Wake Listener` as a Windows
-logon task. That lightweight listener stays active in the background and starts
-the full JARVIS application when it hears the configured wake word. Stopping
-the full application does not stop the listener.
+The setup script recreates the Python environment and GUI dependencies.
+
+JARVIS starts only when you open it. Setup removes any Windows logon task or
+Startup folder entry left by an older version. To do that without running setup,
+double-click `stop_auto_start.bat`. The wake listener runs only if you start
+`start_wake_listener.bat` yourself, and stops when you close its window.

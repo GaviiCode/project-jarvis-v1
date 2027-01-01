@@ -1399,18 +1399,15 @@ finally {
     Pop-Location
 }
 
-Step "CONFIGURING BACKGROUND WAKE LISTENER"
+Step "TURNING OFF AUTOMATIC START"
 
-$wakeInstaller = Join-Path $AprilRoot "scripts\install_wake_listener.ps1"
-if (Test-Path -LiteralPath $wakeInstaller -PathType Leaf) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wakeInstaller -ProjectRoot $AprilRoot
-    if ($LASTEXITCODE -eq 0) {
-        OK "Background wake listener configured"
-    } else {
-        Warn "The background wake listener could not be installed. It is optional, and April works without it."
-    }
+# Older versions could start JARVIS at logon, or from a background listener.
+$autoStartRemover = Join-Path $AprilRoot "scripts\remove_auto_start.ps1"
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $autoStartRemover -StopListener
+if ($LASTEXITCODE -eq 0) {
+    OK "JARVIS starts only when you open it"
 } else {
-    throw "Wake listener installer was not found: $wakeInstaller"
+    Warn "An old auto-start entry could not be removed. Run stop_auto_start.bat as administrator."
 }
 
 Step "SETUP COMPLETE"
