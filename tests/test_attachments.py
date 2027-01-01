@@ -232,10 +232,11 @@ def test_which_messages_are_about_the_files(tmp_path):
     assert not library.is_about_files("what is in this picture")
     library.add(save(tmp_path, "a", picture()), "cat.png")
     for message in ("what is in this picture", "summarize the attached document", "April, what song is that song",
-                    "who sings this song", "describe the photo I sent", "what did I upload", "is cat.png blurry"):
+                    "who sings this song", "describe the photo I sent", "what did I upload", "is cat.png blurry", "find me a question in the file",
+                    "next question from the file", "open the picture", "open cat.png"):
         assert library.is_about_files(message), message
-    for message in ("play this song", "open the document", "what's the weather", "April, close that video",
-                    "tell me a joke", "what is this picture gsk_abcdefghijklmnop"):
+    for message in ("play this song", "play the song Hello", "open Chrome", "open the document", "what's the weather", "April, close that video",
+                    "tell me a joke", "delete the text in the file", "remind me about the document", "what is this picture gsk_abcdefghijklmnop"):
         assert not library.is_about_files(message), message
 
 
@@ -272,7 +273,9 @@ def test_an_answer_with_follow_up(tmp_path, monkeypatch):
     assert item.name == "cat.png" and not item.asked
     assert library.ask("what is this?", Manager()) == "A cat." and item.asked
     library.ask("what colour?", Manager())
-    assert "A cat." in calls[1][1][-1].text and "what colour?" in calls[1][1][-1].text
+    # The user's words are turns of their own, apart from the file.
+    turns = [(turn.role, turn.parts[-1].text) for turn in calls[1][1]]
+    assert turns[2:] == [("user", "what is this?"), ("model", "A cat."), ("user", "what colour?")]
     library.remove(item.id)
     assert not library._talk and "attach it again" in library.ask("and now?", Manager())
 
@@ -314,6 +317,86 @@ def test_a_chosen_local_model_keeps_documents_here(tmp_path):
     manager.manual_mode, manager.provider = True, "Ollama"
     library.add(save(tmp_path, "a", "secret plans"), "a.txt")
     assert library.ask("summarize", manager) == "small answer"  # _get_client would fail the test
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    names = []
+    monkeypatch.setattr(library, "_start", lambda path: names.append(path.name))
+    return names
+
+
+def test_opening_attached_files(tmp_path, monkeypatch, opened):
+    answers(monkeypatch, {"a": "What is 2 + 2?"})
+    library.add(save(tmp_path, "a", "1. What is 2 + 2?"), "quiz.txt")
+    library.add(save(tmp_path, "b", picture()), "cat.png")
+    for message, name in (("open the file that i uploaded", "cat.png"), ("Open the document.", "quiz.txt"),
+                          ("April, please open the first file", "quiz.txt"), ("open quiz", "quiz.txt"),
+                          ("show me the picture", "cat.png"), ("open it", "cat.png")):
+        opened.clear()
+        assert name in library.ask(message, Manager()) and opened == [name], message
+    opened.clear()
+    library.ask("open the files", Manager())
+    assert opened == ["quiz.txt", "cat.png"]
+    opened.clear()
+    reply = library.ask("open the document and read me a question", Manager())
+    assert opened == ["quiz.txt"] and reply == "I opened quiz.txt. What is 2 + 2?"
+
+
+@pytest.mark.parametrize("message, left", [
+    ("remove this file", ["a.txt", "b.png"]),
+    ("April, please delete the file I uploaded.", ["a.txt", "b.png"]),
+    ("remove the picture from the attachments", ["a.txt", "c.txt"]),
+    ("remove the first file", ["b.png", "c.txt"]),
+    ("delete b.png", ["a.txt", "c.txt"]),
+    ("remove it", ["a.txt", "b.png"]),
+    ("remove the documents", ["b.png"]),
+    ("remove all files", []),
+    ("clear all attachments", []),
+    ("remove everything", []),
+])
+def test_removing_by_asking(tmp_path, message, left):
+    original = save(tmp_path, "original", "text")
+    for name, data in (("a.txt", "text"), ("b.png", picture()), ("c.txt", "text")):
+        library.add(save(tmp_path, "x", data), name)
+    assert library.is_about_files(message)
+    reply = library.ask(message, Manager())  # without asking any AI
+    assert "I removed" in reply and [item.name for item in library.attached()] == left
+    assert original.exists()
+
+
+def test_what_does_not_remove_files(tmp_path):
+    library.add(save(tmp_path, "a", "text"), "a.txt")
+    for message in ("remove the file from my desktop", "delete report.docx", "remove the second paragraph",
+                    "delete my last reminder", "remove groq key 2", "remove the video", "clear the chat"):
+        assert not library.is_about_files(message), message
+
+
+def test_scripts_are_shown_and_never_run(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(library.os, "startfile", lambda path: started.append("run"), raising=False)
+    monkeypatch.setattr(library.subprocess, "Popen", lambda command: started.append(command[0]))
+    for name in ("a.bat", "a.py", "a.js", "a.html", "a.ts"):
+        library.add(save(tmp_path, "a", "echo hi"), name)
+        library.ask("open the file", Manager())
+    assert started == ["notepad.exe"] * 5
+    library.add(save(tmp_path, "a", zipped({"word/document.xml": f"<x {W}>{P.format('hi')}</x>"})), "a.docm")
+    assert "can't open a.docm" in library.ask("open the file", Manager()) and len(started) == 5
+
+
+def test_copies_are_deleted_with_their_file(tmp_path):
+    item = library.add(save(tmp_path, "a", "text"), "con.txt")
+    assert item.copy.read_text() == "text" and item.copy.name == "file con.txt"
+    library.remove(item.id)
+    assert not item.copy.exists()
+
+
+def test_follow_ups_end_after_a_while(tmp_path, monkeypatch):
+    assert not library.is_follow_up("another one")
+    library.add(save(tmp_path, "a", "text"), "a.txt")
+    assert library.is_follow_up("another one")
+    monkeypatch.setattr(library, "FOLLOW_UP_SECONDS", -1)
+    assert not library.is_follow_up("another one")
 
 
 def test_files_are_forgotten_when_idle(tmp_path, monkeypatch):

@@ -4674,6 +4674,27 @@ class VoiceAssistant:
             self._stop_interrupt_listener()
             checkins.touch()
 
+    def _answer_about_files(self, message):
+
+        # What a file says stays out of the AI's chat history.
+        self._private_turn = True
+
+        response = attachments.ask(
+            message,
+            self.provider_manager,
+            spoken=True,
+        )
+
+        if self.interrupt_event.is_set():
+            self._handle_interruption()
+            return None
+
+        self._emit_response_chunk(response)
+        for part in self._speech_parts(response):
+            self._queue_speech(part)
+        self._finish_tts_session()
+        return response
+
     # ======================================================
     # INTERNAL PROCESS
     # ======================================================
@@ -4723,25 +4744,7 @@ class VoiceAssistant:
         # ==================================================
 
         if attachments.is_about_files(message):
-
-            # What a file says stays out of the AI's chat history.
-            self._private_turn = True
-
-            response = attachments.ask(
-                message,
-                self.provider_manager,
-                spoken=True,
-            )
-
-            if self.interrupt_event.is_set():
-                self._handle_interruption()
-                return None
-
-            self._emit_response_chunk(response)
-            for part in self._speech_parts(response):
-                self._queue_speech(part)
-            self._finish_tts_session()
-            return response
+            return self._answer_about_files(message)
 
         # ==================================================
         # INTENT
@@ -4947,6 +4950,13 @@ class VoiceAssistant:
                 return response
 
             return None
+
+        # ==================================================
+        # FOLLOW-UP ABOUT A FILE
+        # ==================================================
+
+        if attachments.is_follow_up(message):
+            return self._answer_about_files(message)
 
         # ==================================================
         # AI STREAM

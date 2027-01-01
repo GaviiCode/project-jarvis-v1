@@ -211,8 +211,15 @@ say a question about them. This needs `GEMINI_API_KEY`.
 
 `What's in this picture?`, `Summarize this document`, `What instruments are in this song?`
 
+`Open the file I uploaded`, `Play this song`, `Open the document and read me its first question`
+
+Opening shows a copy, so save it somewhere else if you change it. Scripts are only shown in
+Notepad, never run.
+
 By voice, say what you mean, such as "this picture" or "the document". Files stay attached for
-more questions until you remove them with the x, close JARVIS, or leave them alone for two hours.
+more questions until you remove them, close JARVIS, or leave them alone for two hours. To remove
+them, use the x or say "remove this file", "remove the picture" or "remove all files". Your own
+file on the PC is never deleted.
 
 Attached files are sent to Google Gemini when you ask about them. On the free plan Google may use
 them to improve its products, so don't attach anything you wouldn't share. If Gemini is unavailable,
