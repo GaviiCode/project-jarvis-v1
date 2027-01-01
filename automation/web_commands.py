@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from automation import app_launcher, browser, youtube
+from automation import app_launcher, browser, page_reader, youtube
 from automation.browser_control import (
     BrowserProblem,
     BrowserUnavailable,
@@ -17,6 +17,7 @@ from automation.browser_control import (
 
 OPEN_TOOLS = {"open", "open_in_browser", "openbrowser"}
 CONTROL_TOOL = "browser_control"
+READ_TOOL = "read_page"
 
 # Things on this PC that have no website to fall back to.
 _LOCAL_ONLY = re.compile(
@@ -32,7 +33,7 @@ def is_web_action(server, tool) -> bool:
 
     return (
         str(server or "").strip().lower() == "web"
-        and str(tool or "").strip().lower() in OPEN_TOOLS | {CONTROL_TOOL}
+        and str(tool or "").strip().lower() in OPEN_TOOLS | {CONTROL_TOOL, READ_TOOL}
     )
 
 
@@ -43,7 +44,7 @@ def shows_page_text(tool, arguments) -> bool:
     provider, so a page can't slip instructions into it.
     """
 
-    return str(tool).strip().lower() == CONTROL_TOOL
+    return str(tool).strip().lower() in (CONTROL_TOOL, READ_TOOL)
 
 
 def handle_web_action(tool, arguments) -> str:
@@ -53,16 +54,26 @@ def handle_web_action(tool, arguments) -> str:
     try:
         if str(tool).strip().lower() == CONTROL_TOOL:
             return _control(arguments)
+        if str(tool).strip().lower() == READ_TOOL:
+            return _read(arguments)
         return open_target(
             str(arguments.get("url") or ""),
             str(arguments.get("page") or ""),
             str(arguments.get("query") or ""),
         )
-    except (BrowserProblem, BrowserUnavailable, ValueError) as error:
+    except (BrowserProblem, BrowserUnavailable, page_reader.PageProblem, ValueError) as error:
         return str(error)
     except Exception as error:
         print(f"[BROWSER] {type(error).__name__}: {error}")
         return "Something went wrong in the browser. Please try again."
+
+
+def _read(arguments: dict) -> str:
+    url = str(arguments.get("url") or "")
+    if arguments.get("summarize"):
+        return page_reader.summarize(url)
+    page = page_reader.read(url)
+    return f"{page.title}\n\n{page.text}".strip()
 
 
 def _control(arguments: dict) -> str:

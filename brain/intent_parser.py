@@ -13,6 +13,7 @@ from automation.web_phrases import (
     is_idiom,
     is_web_target,
     parse_browser_control,
+    parse_page_request,
     parse_site_search,
     split_target,
     tidy,
@@ -1702,40 +1703,17 @@ class IntentParser:
         )
 
         # ----------------------------------------------------
-        # Read / summarize / extract a page
-        #
-        # FIX (new): distinct from "open" - the user wants the
-        # page's CONTENT pulled back and read/summarized, not
-        # just a browser tab opened. Maps to the "extract" tool,
-        # which is already aliased to tavily_extract in
-        # engine.py's _resolve_mcp_tool_name().
+        # Read or summarize a page, without opening it on screen
         # ----------------------------------------------------
 
-        extract_match = re.match(
-            r"^(?:read|summarize|extract)"
-            r"\s+(?:this\s+|that\s+)?"
-            r"(?:page|website|webpage|article|link|url)?"
-            r"\s*[:\-]?\s*(.+?)\s*$",
-            original,
-            re.IGNORECASE,
-        )
-
-        if extract_match and url_match:
-
-            target = url_match.group(1).strip()
-
-            url = self._normalize_url(
-                target
-            )
-
+        page_request = parse_page_request(original)
+        if page_request:
             return Intent(
                 intent="mcp_tool",
                 entities={
                     "server": "web",
-                    "tool": "open_webpage",
-                    "arguments": {
-                        "url": url
-                    },
+                    "tool": "read_page",
+                    "arguments": page_request,
                 },
                 confidence=0.95,
             )

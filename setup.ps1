@@ -407,6 +407,42 @@ if (Find-Nmap) {
     }
 }
 
+# Keep this version the same as in automation\page_reader.py.
+$bloodBrowser = Join-Path $RuntimeRoot "blood-browser\0.1.14\blood-browser.exe"
+
+function Test-Avx2 {
+    try {
+        $kernel = Add-Type -Name Processor -Namespace Jarvis -PassThru -MemberDefinition `
+            '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(uint feature);'
+        return $kernel::IsProcessorFeaturePresent(40)
+    }
+    catch { return $false }
+}
+
+Write-Host ""
+if (Test-Path -LiteralPath $bloodBrowser) {
+    OK "Blood Browser is already installed"
+} elseif (-not (Test-Avx2)) {
+    Write-Host "Skipping Blood Browser: this PC's processor does not support it."
+} else {
+    Write-Host "Blood Browser lets April read web pages that stay empty until their scripts run."
+    Write-Host "It is optional (about 40 MB)."
+    Warn "Its Windows version is experimental and has had no security audit."
+    if ((Read-Host "Install Blood Browser? (Y/N)") -match "^(y|yes)$") {
+        try {
+            Download-VerifiedFile `
+                -Url "https://github.com/context-dot-dev/blood-browser/releases/download/v0.1.14/blood-browser-windows-x64.exe" `
+                -Destination $bloodBrowser `
+                -MinimumBytes 30MB `
+                -ExpectedSha256 "a74897d5076d1636c3333e40a01f2fd25e486b1813a38a1840d026a4bfe3762b"
+        }
+        catch {
+            Warn "$($_.Exception.Message)"
+            Warn "Continuing with April's built-in page reader. Run setup again to retry."
+        }
+    }
+}
+
 Step "CHECKING MICROSOFT VISUAL C++ RUNTIME"
 
 # The speech packages need this Microsoft runtime, which a new PC may not have.

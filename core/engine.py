@@ -10,7 +10,7 @@ from providers.provider_manager import ProviderManager
 from commands.command_router import CommandRouter
 from core.config import Config
 from core.logger import Logger
-from automation import calendar_alerts, weather
+from automation import calendar_alerts, page_reader, weather
 from automation.calendar_commands import (
     account_changed as calendar_account_changed,
     handle_calendar_action,
@@ -1837,6 +1837,7 @@ class JarvisEngine:
 
         learner.start(self.provider_manager.ask_quietly)
         weather.use_ai(self.provider_manager.ask_quietly)
+        page_reader.use_ai(self.provider_manager.ask_quietly)
 
         print(
             "[ENGINE] Modules initialized."

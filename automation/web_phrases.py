@@ -57,6 +57,33 @@ def _clean_page(value: str) -> str:
     return re.sub(rf"\s+{_PAGE_WORD}$", "", value, flags=re.IGNORECASE).strip()
 
 
+_READ_PAGE = re.compile(r"^(?:read(?: out)?|extract)\b(?! my\b)", re.IGNORECASE)
+_SUMMARIZE_PAGE = re.compile(
+    r"^(?:summari[sz]e|sum up|(?:give me |tell me )?(?:a |the )?(?:short |quick |brief )?summary of)\b"
+    r"|^what(?:'s| is| does| do)\b.*\b(?:says?|about)$",
+    re.IGNORECASE,
+)
+# These look like web addresses but are far more often files.
+_FILE_NAME = re.compile(r"[\w-]+\.(?:md|py|sh|rs)", re.IGNORECASE)
+
+
+def parse_page_request(text: str) -> dict | None:
+    """'summarize example.com/post' -> what to read, and whether to shorten it."""
+
+    text = re.sub(
+        r"^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?", "", spoken_address(tidy(text)), flags=re.IGNORECASE
+    )
+    summarize = bool(_SUMMARIZE_PAGE.match(text))
+    if not summarize and not _READ_PAGE.match(text):
+        return None
+    for word in text.split():
+        word = word.strip("\"'<>()[],;:!?").rstrip(".")
+        if is_address(word) and not _FILE_NAME.fullmatch(word):
+            has_scheme = re.match(r"https?://", word, re.IGNORECASE)
+            return {"url": word if has_scheme else "https://" + word, "summarize": summarize}
+    return None
+
+
 def split_target(target: str) -> dict:
     """Split 'the careers page on Stripe' into a site, a page and a search.
 

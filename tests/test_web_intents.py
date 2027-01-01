@@ -108,3 +108,29 @@ def test_click_phrases():
     assert parser.parse("Click on the Sign in button.").entities["arguments"]["target"] == "Sign in"
     second = parser.parse("click number two").entities["arguments"]
     assert (second["target"], second["position"]) == ("", 2)
+
+
+@pytest.mark.parametrize("message, url, summarize", [
+    ("summarize https://example.com/post", "https://example.com/post", True),
+    ("Jarvis, could you please summarise en.wikipedia.org/wiki/Tea?", "https://en.wikipedia.org/wiki/Tea", True),
+    ("summarize this article: https://example.com/a?b=1.", "https://example.com/a?b=1", True),
+    ("sum up example dot com", "https://example.com", True),
+    ("give me a quick summary of bbc.co.uk", "https://bbc.co.uk", True),
+    ("what does example.com say", "https://example.com", True),
+    ("what is example.com about?", "https://example.com", True),
+    ("read example.com", "https://example.com", False),
+    ("extract https://example.com/data", "https://example.com/data", False),
+])
+def test_pages_can_be_read_or_summarized(message, url, summarize):
+    intent = IntentParser().parse(message)
+    assert intent.intent == "mcp_tool", message
+    assert intent.entities["tool"] == "read_page"
+    assert intent.entities["arguments"] == {"url": url, "summarize": summarize}
+
+
+@pytest.mark.parametrize("message", [
+    "summarize the french revolution", "what is photosynthesis about", "summarize report.pdf",
+    "read notes.md", "what does this mean",
+])
+def test_requests_without_a_web_address_are_not_pages(message):
+    assert IntentParser().parse(message).entities.get("tool") != "read_page"

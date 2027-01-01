@@ -131,6 +131,26 @@ types into password or card boxes.
 
 `Click sign in`, `Scroll down`, `Go back` or `Close the browser`
 
+Reading and summarizing pages
+
+JARVIS can read a page without opening it on screen. A summary sends the page's text to
+your AI provider.
+
+`Summarize https://example.com/article`
+
+`What does example.com say?`
+
+`Read example.com`
+
+Some pages are almost empty until their scripts run. Setup can install Blood Browser
+(https://github.com/context-dot-dev/blood-browser, about 40 MB) for those. It is only used
+when the normal reader finds little or no text, and never for clicking, typing or YouTube.
+
+Its Windows version is experimental, and it has had no security audit; its makers advise
+opening only pages you trust. JARVIS runs it without your API keys, sign-ins or access to
+your local network, but that isn't full protection. To stop using it, set
+`JARVIS_BLOOD_BROWSER=off` in `.env`. To add it later, run setup again.
+
 YouTube
 
 Say `Open YouTube` first. While that tab is open, these go to YouTube instead of Spotify

@@ -30,7 +30,7 @@ from automation.web_commands import (
     shows_page_text,
 )
 from automation.web_commands import shutdown as shutdown_browser
-from automation import calendar_alerts, updates, weather
+from automation import calendar_alerts, page_reader, updates, weather
 from automation.calendar_commands import (
     account_changed as calendar_account_changed,
     handle_calendar_action,
@@ -413,6 +413,7 @@ def _start_memory():
 
     learner.start(provider_manager.ask_quietly)
     weather.use_ai(provider_manager.ask_quietly)
+    page_reader.use_ai(provider_manager.ask_quietly)
     if voice_available:
         threading.Thread(target=watch_for_checkins, name="memory-checkins", daemon=True).start()
 

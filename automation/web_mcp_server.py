@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import webbrowser
-from html import unescape
-from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from ddgs import DDGS
 
-from automation import weather
+from automation import page_reader, weather
+from automation.page_reader import USER_AGENT, WebPageParser
 
 from mcp.server.mcpserver import MCPServer
 
@@ -18,127 +16,9 @@ from mcp.server.mcpserver import MCPServer
 mcp = MCPServer("JARVIS Web")
 
 
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 "
-    "(KHTML, like Gecko) "
-    "Chrome/142.0.0.0 Safari/537.36"
-)
-
 DEFAULT_TIMEOUT = 20.0
 
 MAX_SEARCH_RESULTS = 8
-MAX_PAGE_CHARS = 30000
-
-
-class _WebPageParser(HTMLParser):
-    """Small dependency-free HTML parser for readable pages and links."""
-
-    _SKIP_TAGS = {"script", "style", "noscript", "svg", "iframe"}
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.title_parts = []
-        self.description = ""
-        self.text_parts = []
-        self.links = []
-        self._title_depth = 0
-        self._skip_depth = 0
-        self._link_href = None
-        self._link_parts = []
-
-    def handle_starttag(self, tag, attrs):
-        tag = tag.lower()
-        attributes = dict(attrs)
-
-        if tag in self._SKIP_TAGS:
-            self._skip_depth += 1
-            return
-
-        if tag == "title":
-            self._title_depth += 1
-
-        if tag == "meta" and not self.description:
-            if attributes.get("name", "").lower() == "description":
-                self.description = unescape(attributes.get("content", ""))
-
-        if tag == "a" and attributes.get("href"):
-            self._link_href = attributes["href"]
-            self._link_parts = []
-
-    def handle_endtag(self, tag):
-        tag = tag.lower()
-
-        if tag in self._SKIP_TAGS:
-            self._skip_depth = max(0, self._skip_depth - 1)
-            return
-
-        if tag == "title":
-            self._title_depth = max(0, self._title_depth - 1)
-
-        if tag == "a" and self._link_href:
-            self.links.append((self._link_href, clean_text(" ".join(self._link_parts))))
-            self._link_href = None
-            self._link_parts = []
-
-    def handle_data(self, data):
-        if self._skip_depth:
-            return
-
-        value = unescape(data)
-        if self._title_depth:
-            self.title_parts.append(value)
-        self.text_parts.append(value)
-        if self._link_href:
-            self._link_parts.append(value)
-
-
-# ============================================================
-# HELPERS
-# ============================================================
-
-def clean_text(text: str) -> str:
-
-    if not text:
-        return ""
-
-    text = re.sub(
-        r"\s+",
-        " ",
-        text,
-    )
-
-    return text.strip()
-
-
-def extract_page_text(
-    html: str,
-    url: str,
-) -> dict:
-
-    parser = _WebPageParser()
-    parser.feed(html)
-
-    title = clean_text(" ".join(parser.title_parts))
-    description = clean_text(parser.description)
-    text = clean_text(" ".join(parser.text_parts))
-
-    if len(text) > MAX_PAGE_CHARS:
-
-        text = text[
-            :MAX_PAGE_CHARS
-        ]
-
-        text += (
-            "\n\n[Page content truncated.]"
-        )
-
-    return {
-        "url": url,
-        "title": title,
-        "description": description,
-        "text": text,
-    }
 
 
 # ============================================================
@@ -269,108 +149,11 @@ async def open_webpage(
     contents of a result rather than only the search snippet.
     """
 
-    url = str(
-        url
-    ).strip()
-
-    if not url:
-
-        return (
-            "Open webpage failed: "
-            "empty URL."
-        )
-
-    parsed = urlparse(
-        url
-    )
-
-    if parsed.scheme not in (
-        "http",
-        "https",
-    ):
-
-        return (
-            "Only HTTP and HTTPS URLs "
-            "can be opened."
-        )
-
     try:
-
-        headers = {
-            "User-Agent": USER_AGENT,
-            "Accept": (
-                "text/html,"
-                "application/xhtml+xml,"
-                "application/xml;q=0.9,"
-                "*/*;q=0.8"
-            ),
-        }
-
-        async with httpx.AsyncClient(
-            follow_redirects=True,
-            timeout=DEFAULT_TIMEOUT,
-            headers=headers,
-        ) as client:
-
-            response = await client.get(
-                url
-            )
-
-            response.raise_for_status()
-
-            final_url = str(
-                response.url
-            )
-
-            content_type = (
-                response.headers.get(
-                    "content-type",
-                    "",
-                )
-                .lower()
-            )
-
-            if (
-                "text/html"
-                not in content_type
-                and "application/xhtml"
-                not in content_type
-            ):
-
-                return (
-                    f"URL: {final_url}\n"
-                    f"Content-Type: "
-                    f"{content_type}\n\n"
-                    "This resource is not an "
-                    "HTML webpage."
-                )
-
-            page = extract_page_text(
-                response.text,
-                final_url,
-            )
-
-        return (
-            f"TITLE: {page['title']}\n"
-            f"URL: {page['url']}\n\n"
-            f"{page['text']}"
-        )
-
-    except httpx.HTTPStatusError as error:
-
-        return (
-            "Webpage returned HTTP "
-            f"{error.response.status_code}: "
-            f"{url}"
-        )
-
-    except Exception as error:
-
-        return (
-            "Failed to open webpage: "
-            f"{type(error).__name__}: "
-            f"{error}"
-        )
+        page = await asyncio.to_thread(page_reader.read, url)
+    except page_reader.PageProblem as problem:
+        return str(problem)
+    return f"TITLE: {page.title}\nURL: {page.url}\n\n{page.text}"
 
 
 # ============================================================
@@ -442,7 +225,7 @@ async def get_webpage_links(
                 response.url
             )
 
-            parser = _WebPageParser()
+            parser = WebPageParser()
             parser.feed(response.text)
 
         links = []
