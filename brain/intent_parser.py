@@ -19,6 +19,7 @@ from automation.web_phrases import (
     tidy,
 )
 from control.agent import agent as pc_agent
+from creation.phrases import parse_command as parse_creation_command
 from control.commands import parse_command as parse_pc_command
 from control.commands import parse_in_control
 from commands.groq_key_commands import parse_command as parse_groq_key_command
@@ -212,6 +213,15 @@ class IntentParser:
                 entities={"server": "web", "tool": "get_weather", "arguments": command["tool"]},
                 confidence=0.99,
             )
+
+        # ----------------------------------------------------
+        # Making documents, pictures, sound and video
+        # ----------------------------------------------------
+
+        command = parse_creation_command(original)
+        if command:
+            pc_agent.forget_question()
+            return Intent(intent="local_action", entities=command, confidence=0.99)
 
         # ----------------------------------------------------
         # YouTube

@@ -47,6 +47,8 @@ from automation.weather_commands import handle_weather_action, is_weather_action
 from automation.weather_commands import prepare as prepare_weather
 from api.security_routes import router as security_router
 from control.commands import handle_pc_action, is_pc_action
+from creation.phrases import parse_command as parse_creation_command
+from creation.studio import handle_creation_action, is_creation_action, starting_words
 from security.commands import (
     handle_security_action,
     is_private_command,
@@ -547,6 +549,15 @@ class PageReply(str):
     """A reply that quotes a page or the screen, or is about keys, and must stay out of the AI's history."""
 
 
+class Creation(str):
+    """A file to be made, which takes a while. Made while the reply is being sent."""
+
+    def __new__(cls, action, arguments):
+        made = super().__new__(cls, action)
+        made.action, made.arguments = action, arguments or {}
+        return made
+
+
 NAME_A_PLACE = "Please name a place, like 'weather in Paris'. Only the JARVIS app on this PC can use a home place."
 
 
@@ -678,6 +689,11 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
                 return PageReply("Only the JARVIS app on this PC can give you your updates.")
             # Private too, and senders choose their own names.
             return PageReply(handle_updates_action(entities["action"]))
+
+        if is_creation_action(entities.get("action")):
+            if not local:
+                return PageReply("Only the JARVIS app on this PC can make files.")
+            return Creation(entities["action"], entities.get("arguments"))
 
         if is_pc_action(entities.get("action")):
             if not local and entities.get("fallback"):
@@ -1094,6 +1110,32 @@ def remove_file(file_id: str, http_request: Request):
     return {"removed": attachments.remove(file_id)}
 
 
+def create_file(message, creation):
+    """A reply that says it has started, and ends once the file is made."""
+
+    def generate():
+        waiting = starting_words(creation.arguments) if creation.action == "create_media" else ""
+        if waiting:
+            yield waiting + "\n\n"
+        reply = handle_creation_action(
+            creation.action, creation.arguments, provider_manager, text_conversation.get_messages()
+        )
+        # What was made from an attached file stays out of the AI's history.
+        if not creation.arguments.get("source"):
+            text_conversation.add_user_message(message)
+            text_conversation.add_assistant_message(reply)
+        yield reply
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 def answer_about_files(message, files):
     """A reply that arrives once the files have been looked at."""
 
@@ -1139,7 +1181,7 @@ def chat(request: ChatRequest, http_request: Request):
     # A question sent with new files is about them, whatever its words. Later
     # ones may also be ordinary commands, unless they clearly mean the files.
     if local and not private and hide_groq_keys(message) == message and (
-        any(not item.asked for item in files)
+        any(not item.asked for item in files) and not parse_creation_command(message)
         or attachments.is_about_files(message)
     ):
         return answer_about_files(message, files or None)
@@ -1147,6 +1189,8 @@ def chat(request: ChatRequest, http_request: Request):
     local_response = handle_text_local_command(
         message, local=local
     )
+    if isinstance(local_response, Creation):
+        return create_file(message, local_response)
     if local_response is not None:
         # Security targets and results stay out of the history, because the
         # history is sent to the AI provider.

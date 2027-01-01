@@ -63,3 +63,14 @@ def no_real_weather(tmp_path, monkeypatch):
     weather._cache.clear()
     weather._guesses.clear()
     weather_commands.forget_question()
+
+
+@pytest.fixture(autouse=True)
+def no_real_creations(tmp_path, monkeypatch):
+    """Tests must never write to Documents, open a program, or use paid models."""
+
+    from creation import studio
+
+    monkeypatch.setattr(studio, "folder", lambda: tmp_path / "made")
+    monkeypatch.setattr(studio, "settings_path", lambda: tmp_path / "media.json")
+    monkeypatch.setattr(studio, "_show", lambda path: True)

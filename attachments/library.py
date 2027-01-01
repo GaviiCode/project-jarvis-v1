@@ -26,6 +26,7 @@ from attachments import reader
 from attachments.reader import Content, FileProblem
 from config.groq_keys import hide_groq_keys
 from config.settings import load_config
+from creation.phrases import parse_command as parse_creation_command
 
 MAX_FILES = 20
 MAX_FILE_BYTES = 1_000_000_000
@@ -279,6 +280,9 @@ def is_about_files(message: str) -> bool:
         return False
     if _to_open(message, files) or _to_remove(message, files):
         return True
+    # "Turn this document into slides" makes a new file from it.
+    if parse_creation_command(message):
+        return False
     if _NEVER.match(message.strip()):
         return False
     if _INSIDE.search(message):
@@ -510,16 +514,21 @@ def _get_client():
 
 
 def _ask_gemini(contents: list, talk: list, question: str, rules: str) -> str:
-    """The first answer from any model. A later model starts if the first is slow."""
-
-    from google.genai import types
-
-    client = _get_client()
     # Separate turns, so the user's own questions are never taken for the file's.
     turns = [("user", contents + ["Those are the files I attached."]), ("model", ["I have read them."])]
     for asked, said in talk:
         turns += [("user", [asked]), ("model", [said])]
-    turns.append(("user", [question]))
+    return generate(turns + [("user", [question])], rules)
+
+
+def generate(turns: list, rules: str, seconds: int = ANSWER_SECONDS, patience: float | None = None,
+             stopped=lambda: False) -> str:
+    """The first answer from any Gemini model. A later model starts if the first is slow."""
+
+    from google.genai import types
+
+    patience = NEXT_MODEL_SECONDS if patience is None else patience
+    client = _get_client()
     sent = [
         types.Content(role=role, parts=[
             types.Part.from_bytes(data=part[1], mime_type=part[0]) if isinstance(part, tuple)
@@ -528,7 +537,9 @@ def _ask_gemini(contents: list, talk: list, question: str, rules: str) -> str:
         ])
         for role, parts in turns
     ]
-    config = types.GenerateContentConfig(system_instruction=rules)
+    config = types.GenerateContentConfig(
+        system_instruction=rules, http_options=types.HttpOptions(timeout=seconds * 1000)
+    )
     results: queue.Queue = queue.Queue()
 
     def run(model: str) -> None:
@@ -541,19 +552,29 @@ def _ask_gemini(contents: list, talk: list, question: str, rules: str) -> str:
     models = _models()
     now = time.monotonic()
     waiting = [model for model in models if _resting.get(model, 0) <= now] or models
-    deadline = now + ANSWER_SECONDS
+    deadline = now + seconds
+    started = now
     running: set[str] = set()
     codes = set()
     while waiting or running:
         if waiting:
             model = waiting.pop(0)
             running.add(model)
+            started = time.monotonic()
             threading.Thread(target=run, args=(model,), name="file-answer", daemon=True).start()
-        patience = NEXT_MODEL_SECONDS if waiting else deadline - time.monotonic()
+        until = min(deadline, started + patience) if waiting else deadline
         try:
-            model, reply, error = results.get(timeout=max(0.1, patience))
+            while True:
+                try:
+                    model, reply, error = results.get(timeout=min(0.5, max(0.1, until - time.monotonic())))
+                    break
+                except queue.Empty:
+                    if stopped():
+                        raise FileProblem("Stopped.") from None
+                    if time.monotonic() >= until:
+                        raise
         except queue.Empty:
-            if waiting:
+            if waiting and time.monotonic() < deadline:
                 continue
             break
         running.discard(model)

@@ -18,6 +18,7 @@ from automation.calendar_commands import (
 )
 from memory import learner, personal
 from automation.updates import handle_updates_action, is_updates_action
+from creation.studio import handle_creation_action, is_creation_action
 from automation.weather_commands import handle_weather_action, is_weather_action
 from automation.weather_commands import prepare as prepare_weather
 from automation.hermes_bridge import HermesBridge, extract_hermes_request
@@ -2083,6 +2084,11 @@ class JarvisEngine:
 
             if is_updates_action(action):
                 response = handle_updates_action(action)
+                self._print_response(response)
+                return response
+
+            if is_creation_action(action):
+                response = handle_creation_action(action, arguments, self.provider_manager)
                 self._print_response(response)
                 return response
 

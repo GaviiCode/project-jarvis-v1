@@ -75,6 +75,7 @@ from automation.calendar_commands import (
 )
 from automation.gmail_auth import start_gmail_auth
 from automation.updates import handle_updates_action, is_updates_action
+from creation.studio import handle_creation_action, is_creation_action, starting_words
 from automation.weather_commands import handle_weather_action, is_weather_action
 from automation.weather_commands import prepare as prepare_weather
 from memory import checkins, personal
@@ -4791,6 +4792,20 @@ class VoiceAssistant:
                 # Private too, and senders choose their own names.
                 self._private_turn = True
                 response = handle_updates_action(action)
+            elif is_creation_action(action):
+                # It may be made from an attached file.
+                self._private_turn = bool(arguments.get("source"))
+                waiting = starting_words(arguments) if action == "create_media" else ""
+                if waiting:
+                    self._emit_response_chunk(waiting + "\n\n")
+                    self._queue_speech(waiting)
+                response = handle_creation_action(
+                    action, arguments, self.provider_manager,
+                    self.conversation_memory.get_messages(), self.interrupt_event.is_set,
+                )
+                if self.interrupt_event.is_set():
+                    self._handle_interruption()
+                    return None
             elif is_pc_action(action):
                 # What was on the screen stays out of the AI's chat history.
                 self._private_turn = True

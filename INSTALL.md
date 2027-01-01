@@ -228,6 +228,34 @@ turned into text by Groq). If you picked Ollama yourself, documents that hold on
 PC. The models can be changed in `data/config.json`:
 `"files": {"models": ["gemini-3.8-flash", "gemini-3.5-flash-lite"]}`.
 
+Making documents, pictures, sound and video
+
+Ask for a file and April makes it, opens it, and saves it in the `JARVIS` folder in Documents.
+Nothing there is ever overwritten.
+
+- Documents: Word, PDF, Markdown, text, and web pages. `Make a PDF about healthy breakfasts`
+- Presentations: PowerPoint, with charts, tables and speaker notes. Add "with pictures" for drawings.
+- Spreadsheets: Excel with formulas and charts, or CSV. `Make a spreadsheet for my monthly budget`
+- Pictures: drawings, logos, posters, diagrams (PNG, JPG, WebP, SVG). `Draw a fox in the snow`
+- Charts: `Make a bar chart of the five longest rivers`
+- Animations: GIF, MP4 or WebM. `Make an animated GIF of a bouncing ball`
+- Speech: stories, podcasts with two voices, voice-overs. `Make a podcast about ancient Rome`
+- Music: instrumental pieces. `Compose a calm piano melody`. Sound is MP3, WAV, FLAC or OGG.
+- Video: narrated scenes with music and captions, up to 3 minutes. `Make a 30 second video about rainbows`
+
+`Save that as a PDF` keeps April's last answer, `Turn this document into a presentation` uses an attached
+file, and `Convert this picture to JPG` converts one. `Open the video you made`, `Open my creations`
+
+All of this is free. Words go to Google Gemini, or to your usual AI if Gemini is unavailable, and speech
+is made by Google's voices, or by April's own English voice. If you picked Ollama yourself, everything
+stays on this PC. Pictures are drawn as illustrations, so they don't look like photos. Chrome or Edge is needed
+for pictures, charts, PDFs and videos. Check facts and numbers before you rely on them.
+
+Photo-like pictures, changing your own photos, songs with singing and filmed clips need Google's paid models.
+They are off until you say `Turn on paid media`, and need billing on your Gemini key. In January 2027 Google
+charged about 3 to 7 US cents for a picture, 10 cents for a song, and 7 cents per second of a clip.
+Every picture in a presentation or video counts. `Turn off paid media` stops it.
+
 How April hears you
 
 While April is awake, each thing she hears is sent to Groq to be turned into text.
