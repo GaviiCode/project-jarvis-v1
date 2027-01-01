@@ -248,11 +248,18 @@ file, and `Convert this picture to JPG` converts one. `Open the video you made`,
 
 All of this is free. Words go to Google Gemini, or to your usual AI if Gemini is unavailable, and speech
 is made by Google's voices, or by April's own English voice. If you picked Ollama yourself, everything
-stays on this PC. Pictures are drawn as illustrations, so they don't look like photos. Chrome or Edge is needed
-for pictures, charts, PDFs and videos. Check facts and numbers before you rely on them.
+stays on this PC. Chrome or Edge is needed for drawings, charts, PDFs and videos. Check facts and numbers
+before you rely on them.
 
-Photo-like pictures, changing your own photos, songs with singing and filmed clips need Google's paid models.
-They are off until you say `Turn on paid media`, and need billing on your Gemini key. In January 2027 Google
+For photo-like pictures, add a free Cloudflare token. At
+https://dash.cloudflare.com/?to=/:account/ai/workers-ai choose "Use REST API", create a token, and put the
+account ID and the token in `.env` as `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It is then used for
+pictures, also in presentations and videos, and can change a photo you attach: `Turn this photo into a
+cartoon`. The description, and a photo you want changed, go to Cloudflare. The free amount is about 95
+pictures a day. On Cloudflare's paid plan, more than that costs money. Without a token, or when the free
+amount is used up, April draws an illustration instead. Diagrams, SVG and transparent pictures are always drawn.
+
+Songs with singing and filmed clips need Google's paid models, which then also make the pictures. They are off until you say `Turn on paid media`, and need billing on your Gemini key. In January 2027 Google
 charged about 3 to 7 US cents for a picture, 10 cents for a song, and 7 cents per second of a clip.
 Every picture in a presentation or video counts. `Turn off paid media` stops it.
 

@@ -20,6 +20,7 @@ from automation.web_phrases import (
 )
 from control.agent import agent as pc_agent
 from creation.phrases import parse_command as parse_creation_command
+from creation.phrases import parse_later as parse_later_creation
 from control.commands import parse_command as parse_pc_command
 from control.commands import parse_in_control
 from commands.groq_key_commands import parse_command as parse_groq_key_command
@@ -379,6 +380,14 @@ class IntentParser:
         # ----------------------------------------------------
 
         command = parse_in_control(original)
+        if command:
+            return Intent(intent="local_action", entities=command, confidence=0.8)
+
+        # ----------------------------------------------------
+        # A file asked for later in a longer message
+        # ----------------------------------------------------
+
+        command = parse_later_creation(original)
         if command:
             return Intent(intent="local_action", entities=command, confidence=0.8)
 

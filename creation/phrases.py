@@ -52,7 +52,9 @@ _NOUNS = (
     ("image", r"pictures?|photos?|photographs?|images?|pics?|drawings?|paintings?|illustrations?|posters?|logos?|"
               r"wallpapers?|icons?|flyers?|banners?|stickers?|sketch(?:es)?|diagrams?|flow ?charts?|infographics?|"
               r"mind ?maps?|artworks?|portraits?|thumbnails?|memes?|cartoons?|greeting cards?|birthday cards?|"
-              r"invitation cards?|business cards?|png|jpe?g|svg"),
+              r"invitation cards?|business cards?|png|jpe?g|svg|graphics?|visuals?|visuali[sz]ations?|"
+              # "A graphical line-up", "a visual timeline".
+              r"(?:graphical|visual|illustrated|drawn) (?!and\b)[\w-]+(?: ?-?up)?"),
     ("speech", r"voice ?-?overs?|voice (?:notes?|messages?|clips?)|narrations?|podcasts?(?: episodes?)?|audio ?books?|"
                r"audio (?:stories|story|versions?|messages?|files?|clips?)|audio|speech (?:files?|clips?)|mp3s?(?: files?)?"),
     ("music", r"songs?|music(?: (?:tracks?|files?))?|melod(?:y|ies)|tunes?|beats?|instrumentals?|soundtracks?|"
@@ -145,6 +147,32 @@ _PAID = re.compile(
     r"(?:the\s+|google'?s\s+|your\s+)*paid\s+(?:media|models?|pictures?|images?|videos?|music|creation|generation|(?:media|image|video|music) models?)"
     r"(?:\s+(?P<after>on|off))?\s*[.!?]*$", _I,
 )
+
+
+# Where another request may begin in a longer message.
+_NEXT = re.compile(r"(?:[.!?;,]|\b(?:and|then|so|also|build|pick|choose)\b)\s+", _I)
+_QUESTION = re.compile(r"^(?:how (?:do|can|would|should|to)|why|when|where|did|does|do you|is|are|was|were)\b", _I)
+
+
+def parse_later(message: str) -> dict | None:
+    """A request in the middle of a message: "Which team would you build? Generate an image of it."
+
+    Only for messages that are nothing else. The whole message says what to make.
+    """
+
+    message = " ".join(str(message or "").split())
+    if len(message) > 4_000 or _QUESTION.match(message) or _NOT.search(message):
+        return None
+    for found in _NEXT.finditer(message):
+        rest = message[found.end():]
+        # Needs "make" itself: "and I want a picture" may be about anything.
+        if not (start := _START.match(rest)) or not start["make"]:
+            continue
+        command = parse_command(rest)
+        if command and command["action"] == "create_media" and not command["arguments"].get("source"):
+            made = command["arguments"]
+            return _make(made["kind"], message, made["format"])
+    return None
 
 
 def _format_in(message: str, kind: str) -> str:

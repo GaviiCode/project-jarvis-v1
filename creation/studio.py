@@ -198,7 +198,7 @@ def _make(job: Job, kind: str, ending: str, source: str) -> tuple[bytes, str]:
         if source == "file" and ending in ("pdf", "png", "jpg", "webp"):
             return pictures.convert_image(job, job.files[-1], ending), Path(job.files[-1].name).stem
     if kind == "image":
-        return pictures.make_image(job, ending), ""
+        return pictures.make_image(job, ending)
     if kind == "animation":
         return pictures.make_animation(job, ending), ""
     return {

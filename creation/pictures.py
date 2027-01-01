@@ -9,11 +9,15 @@ import os
 import re
 from html import escape
 
-from creation import browser
+from creation import browser, cloudflare, lineup
 from creation.writer import CreationProblem, Job, ask, ask_json
 
 PAID_IMAGE_MODELS = ("gemini-nano-banana-3", "gemini-3.1-flash-image")
 PAID_SECONDS = 180
+
+# These need exact lines and words, which a picture model gets wrong.
+_DRAWN = re.compile(r"\b(?:diagrams?|flow ?charts?|mind ?maps?|infographics?|org(?:anization)? charts?|timelines?|"
+    r"line[ -]?ups?|tactics?|starting (?:xi|eleven)|family trees?|schedules?|timetables?|brackets?|score ?boards?)\b", re.I)
 
 # Blue, orange, aqua, yellow, magenta, green, violet, red. This order keeps
 # neighbours apart for color-blind readers too.
@@ -83,7 +87,7 @@ _ANIMATED = (
 def size_for(request: str) -> tuple[int, int]:
     if re.search(r"\b(?:logo|icon|sticker|avatar|profile picture|square|album cover)\b", request, re.I):
         return 1024, 1024
-    if re.search(r"\b(?:poster|flyer|portrait|vertical|phone|mobile|story|reels?|shorts|tiktok|book cover|invitation)\b", request, re.I):
+    if re.search(r"\b(?:line[ -]?ups?|formations?|starting (?:xi|eleven)|poster|flyer|portrait|vertical|phone|mobile|story|reels?|shorts|tiktok|book cover|invitation)\b", request, re.I):
         return 1080, 1440
     if re.search(r"\b(?:banner|header)\b", request, re.I):
         return 1600, 600
@@ -109,7 +113,14 @@ def picture(job: Job, what: str, width: int, height: int, clear: bool = False) -
         math.log(int(name.split(":")[0]) / int(name.split(":")[1]) * height / width)))
     made = paid(job, PAID_IMAGE_MODELS, what, "output_image",
                 response_format={"type": "image", "aspect_ratio": ratio, "mime_type": "image/png"})
-    return made or browser.svg_to_png(_draw(job, what, width, height, clear), width, height, clear)
+    if made:
+        return made
+    if not clear and not _DRAWN.search(job.request) and cloudflare.available(job):
+        made, why = cloudflare.picture(job, what, width, height)
+        if made:
+            return made
+        job.note(f"{why}, so I drew it myself.")
+    return browser.svg_to_png(_draw(job, what, width, height, clear), width, height, clear)
 
 
 def _save_as(data: bytes, ending: str) -> bytes:
@@ -128,16 +139,41 @@ def _save_as(data: bytes, ending: str) -> bytes:
     return out.getvalue()
 
 
-def make_image(job: Job, ending: str) -> bytes:
+def make_image(job: Job, ending: str) -> tuple[bytes, str]:
+    if lineup.wanted(job.request):
+        try:
+            team = lineup.plan(job)
+        except CreationProblem:
+            print("[CREATE] No usable line-up, drawing it freely.")
+        else:
+            svg = lineup.svg(team)
+            return (svg.encode("utf-8") if ending == "svg" else
+                    _save_as(browser.svg_to_png(svg, lineup.WIDTH, lineup.HEIGHT), ending)), team["title"]
     width, height = size_for(job.request)
     clear = bool(re.search(r"\btransparent\b", job.request, re.I)) and ending != "jpg"
     what = job.request
-    if job.files or job.context and re.search(r"\b(?:this|that|it|them|above)\b", what, re.I):
-        # The drawing needs to know what "this" is.
-        what = ask(job, "Describe in under 150 words the picture the user wants, for an artist who knows nothing else.")
+    back = job.files or job.context and re.search(r"\b(?:this|that|it|them|above)\b", what, re.I)
+    exact = _DRAWN.search(job.request)
+    if back or not exact and ending != "svg" and not clear and cloudflare.available(job):
+        # The artist needs to know what "this" is, and a picture model likes details in English.
+        try:
+            what = ask(job, "Describe in English, in under 120 words, the picture the user wants, for an artist who knows nothing "
+                            "else: subject, setting, style, light and colors. Keep every wish of the user. It is a photo unless "
+                            "they want something else. Put words to be shown in the picture in quotation marks.")
+        except CreationProblem:
+            if back:
+                raise
+    if exact:
+        # Settled first, because names and numbers matter more here than beauty.
+        what = ask(
+            job, "Decide exactly what this graphic shows, for a designer who adds nothing of their own. If the user leaves a "
+            "choice to you, make it, with well-known facts. List every word and name to be shown, and where each one goes as x "
+            f"and y on a canvas {width} wide and {height} high, far enough apart that no labels touch. Check that the count is "
+            "right and nothing appears twice.",
+        )
     if ending == "svg":
-        return _draw(job, what, width, height, clear).encode("utf-8")
-    return _save_as(picture(job, what, width, height, clear), ending)
+        return _draw(job, what, width, height, clear).encode("utf-8"), ""
+    return _save_as(picture(job, what, width, height, clear), ending), ""
 
 
 def convert_image(job: Job, item, ending: str) -> bytes:
@@ -160,16 +196,24 @@ def convert_image(job: Job, item, ending: str) -> bytes:
 
 
 def edit_image(job: Job, item, ending: str) -> bytes:
-    """Change an attached picture. There is no free model for this."""
+    """Change an attached picture."""
 
     kept = next((part for part in item.content.parts if isinstance(part, tuple) and part[0].startswith("image/")), None)
     if kept is None:
         raise CreationProblem(f"{item.name} isn't a picture I can change.")
-    if not job.paid or job.stays_local:
-        raise CreationProblem(
-            "Changing a photo needs Google's paid picture model, about 3 to 7 US cents each. If your Gemini key "
-            "has billing, say 'turn on paid media' and ask again."
-        )
+    if job.stays_local:
+        raise CreationProblem("Changing a photo needs an online model. Switch to automatic mode first.")
+    if not job.paid:
+        if not cloudflare.available(job):
+            raise CreationProblem(
+                "To change photos I need a free Cloudflare token. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN to the .env file."
+            )
+        from PIL import Image
+
+        made, why = cloudflare.picture(job, job.request, *Image.open(io.BytesIO(kept[1])).size, original=kept[1])
+        if made is None:
+            raise CreationProblem(f"{why}.")
+        return _save_as(made, ending)
     wanted = [{"type": "text", "text": job.request},
               {"type": "image", "mime_type": kept[0], "data": base64.b64encode(kept[1]).decode()}]
     made = paid(job, PAID_IMAGE_MODELS, wanted, "output_image",

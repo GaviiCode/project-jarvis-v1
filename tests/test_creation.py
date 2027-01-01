@@ -8,7 +8,7 @@ import pytest
 from attachments import library
 from attachments.reader import Content, FileProblem
 from brain.intent_parser import IntentParser
-from creation import browser, documents, phrases, pictures, sound, studio, video, writer
+from creation import browser, cloudflare, documents, phrases, pictures, sound, studio, video, writer
 from creation.writer import CreationProblem, Job
 
 
@@ -85,7 +85,65 @@ def test_requests_are_understood(message, kind, ending):
     assert (intent.entities["arguments"]["kind"], intent.entities["arguments"]["format"]) == (kind, ending)
 
 
+LINE_UP = (
+    "Generate me a graphical line up of football team that would be best according to you. The line up should be 4-3-3 and no "
+    "let's just say you have to build a line up. Which one would you build and generate an image according to that"
+)
+
+
+@pytest.mark.parametrize("message, kind", [
+    (LINE_UP, "image"),
+    ("Generate me a graphical line up of the best football team", "image"),
+    ("Which team would you build in a 4-3-3? Generate an image of it", "image"),
+    ("think of an animal and then draw a picture of it", "image"),
+    ("make a visual timeline of world war 2", "image"),
+    ("tell me about mars, then make a presentation about it", "slides"),
+])
+def test_requests_later_in_a_message(message, kind):
+    made = IntentParser().parse(message).entities
+    assert made.get("action") == "create_media"
+    assert made["arguments"]["kind"] == kind and made["arguments"]["request"] == message
+
+
+def line_up(names=None, formation="4-3-3"):
+    names = names or [f"Player {number}" for number in range(1, 12)]
+    return json.dumps({"title": "Dream & Team 4-3-3", "formation": formation, "color": "#ffffff", "players": [
+        {"name": name, "number": number, "position": "XX"} for number, name in enumerate(names, 1)]})
+
+
+def test_line_up_shows_each_player_once(workers):
+    reply, manager = make(LINE_UP + " as svg", line_up(["Same"] * 11), line_up())
+    shown = made().read_text(encoding="utf-8")
+    assert not workers.requests and len(manager.asked) == 2  # Eleven times the same player was refused.
+    assert all(shown.count(f">Player {number}<") == 1 for number in range(1, 12))
+    assert "Dream &amp; Team" in shown and shown.count("4-3-3") == 1
+
+
+def test_line_up_keeps_the_formation_that_was_asked_for():
+    from creation import lineup
+    team = lineup._check(json.loads(line_up(formation="4-3-3")), "3-5-2")
+    assert team["rows"] == [3, 5, 2]
+    doubled = json.loads(line_up())
+    doubled["players"][10]["number"] = 7
+    assert [one["number"] for one in lineup._check(doubled)["players"]] == [str(number) for number in range(1, 12)]
+    with pytest.raises(ValueError):
+        lineup._check(json.loads(line_up()), "4-4-3")
+
+
+def test_other_graphics_are_planned_first(workers):
+    _, manager = make("make a visual timeline of world war 2", "1939 at 100, 200", RED)
+    assert not workers.requests and "1939" in manager.asked[1]
+
+
+@pytest.mark.parametrize("message", ["draw a rock formation", "make a picture of a football", "design a logo for my football team"])
+def test_not_everything_is_a_line_up(message):
+    from creation import lineup
+    assert not lineup.wanted(message)
+
+
 @pytest.mark.parametrize("message", [
+    "how do i open photoshop and create an image", "why does word crash and make a pdf slow",
+    "i went out and made a picture of a bird", "my teacher said we should make a video",
     "write an essay about dogs", "write a song about summer", "make a list of pictures i need", "make a plan for a video",
     "make a video call to mom", "make a playlist", "create a new folder", "draw a conclusion", "how do i make a pdf",
     "play some music", "i want to listen to music", "show me a picture of a cat", "save this page as pdf",
@@ -247,10 +305,95 @@ def test_attached_picture_is_converted_without_ai(tmp_path):
     assert made().name == "holiday.jpg" and made().read_bytes().startswith(b"\xff\xd8")
 
 
-def test_changing_a_photo_needs_the_paid_model(tmp_path):
+def test_changing_a_photo_needs_a_key(tmp_path):
     attach_picture(tmp_path)
     reply, _ = make("turn this photo into a cartoon", "")
-    assert "paid" in reply and not studio.folder().exists()
+    assert "CLOUDFLARE_API_TOKEN" in reply and not studio.folder().exists()
+
+
+RED = '<svg viewBox="0 0 1 1"><rect width="1" height="1" fill="#f00"/></svg>'
+
+
+@pytest.fixture
+def workers(monkeypatch):
+    """Cloudflare, answering with a green picture unless told otherwise."""
+
+    import base64
+
+    import httpx
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (64, 64), (0, 255, 0)).save(out, "JPEG")
+    good = httpx.Response(200, json={"result": {"image": base64.b64encode(out.getvalue()).decode()}, "success": True})
+
+    class Workers:
+        answers, requests = [], []
+
+        def __call__(self, request):
+            self.requests.append((request, request.read()))
+            return self.answers.pop(0) if self.answers else good
+
+    fake = Workers()
+    fake.answers, fake.requests = [], []
+    real = httpx.Client
+    monkeypatch.setattr(cloudflare, "keys", lambda: ("a" * 32, "secret"))
+    monkeypatch.setattr(cloudflare.httpx, "Client", lambda **options: real(transport=httpx.MockTransport(fake), **options))
+    return fake
+
+
+def test_cloudflare_picture(workers):
+    _, manager = make("make a picture of a fox", "A red fox in the snow.")
+    request, body = workers.requests[0]
+    assert str(request.url).endswith("/" + "a" * 32 + "/ai/run/" + cloudflare.MODEL)
+    assert request.headers["authorization"] == "Bearer secret"
+    assert request.headers["content-type"].startswith("multipart/form-data")
+    assert b"A red fox in the snow." in body and b"1344" in body and b"768" in body
+    assert made().read_bytes().startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize("status, code, words", [
+    (429, 3036, "used up"), (401, 10000, "token"), (400, 3030, "filter"), (400, 1, "just now"),
+])
+def test_cloudflare_refusals_end_in_a_drawing(workers, status, code, words):
+    import httpx
+    workers.answers = [httpx.Response(status, json={"errors": [{"code": code, "message": "no"}]})]
+    reply, _ = make("make a picture of a fox", RED)
+    assert words in reply and "drew it myself" in reply and made().exists()
+
+
+def test_cloudflare_is_tried_twice_when_it_is_down(workers):
+    import httpx
+    workers.answers = [httpx.Response(503)]
+    reply, _ = make("make a picture of a fox", "A fox.")
+    assert len(workers.requests) == 2 and "myself" not in reply
+
+
+@pytest.mark.parametrize("message", ["draw a diagram of a heart", "make a picture of a fox as svg", "make a transparent logo of a fox"])
+def test_exact_and_transparent_pictures_are_still_drawn(workers, message):
+    make(message, RED)
+    assert not workers.requests
+
+
+def test_cloudflare_changes_a_photo(workers, tmp_path):
+    attach_picture(tmp_path)
+    make("turn this photo into a cartoon", "")
+    assert b"input_image_0" in workers.requests[0][1] and made().name == "holiday changed.png"
+
+
+def test_cloudflare_account_is_looked_up(workers, monkeypatch):
+    import httpx
+    monkeypatch.setattr(cloudflare, "keys", lambda: ("", "only-token"))
+    monkeypatch.setattr(cloudflare, "_found_account", {})
+    workers.answers = [httpx.Response(200, json={"result": [{"id": "b" * 32}]})]
+    make("make a picture of a fox", "A fox.")
+    assert "b" * 32 in str(workers.requests[1][0].url)
+
+
+def test_cloudflare_is_not_used_with_ollama(workers):
+    manager = Manager("x")
+    manager.manual_mode, manager.name = True, "Ollama"
+    assert not cloudflare.available(Job("x", manager))
 
 
 # ------------------------------------------------------------
