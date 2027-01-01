@@ -6,189 +6,209 @@ REM ============================================================
 REM  JARVIS single-file installer
 REM
 REM  Put this file where JARVIS should live and double-click it.
-REM  It creates a JARVIS folder next to itself, signs in to GitHub
-REM  in your browser, downloads the project and runs its setup.
+REM  A small window downloads the project into a JARVIS folder
+REM  next to this file, signing in to GitHub in your browser if
+REM  needed. Then the JARVIS Setup window takes over.
 REM  Running it again updates and repairs the same folder.
+REM
+REM  The lines after "POWERSHELL PART" below are that small window.
 REM ============================================================
 
-set "HERE=%~dp0"
-if "%HERE:~-1%"=="\" set "HERE=%HERE:~0,-1%"
-set "TARGET=%HERE%\JARVIS"
-set "WORK=%HERE%\JARVIS-download"
-set "SYS=%SystemRoot%\System32"
-set "PS=%SYS%\WindowsPowerShell\v1.0\powershell.exe"
+set "JARVIS_INSTALLER=%~f0"
+set "JARVIS_HERE=%~dp0"
+set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 
-set "REPOSITORY=https://github.com/GaviiCode/project-jarvis-v1.git"
-if defined JARVIS_REPOSITORY set "REPOSITORY=%JARVIS_REPOSITORY%"
-
-REM Official portable Git for Windows, pinned to one version and checksum.
-set "GIT_URL=https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip"
-set "GIT_SHA=e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28"
-if defined JARVIS_GIT_URL set "GIT_URL=%JARVIS_GIT_URL%"
+"%PS%" -NoProfile -ExecutionPolicy Bypass -STA -Command "$text = [IO.File]::ReadAllText($env:JARVIS_INSTALLER); $part = $text.Substring($text.LastIndexOf('# POWERSHELL PART')); & ([ScriptBlock]::Create($part))"
+if not errorlevel 1 exit /b 0
 
 echo.
-echo ============================================================
-echo                     JARVIS INSTALLER
-echo ============================================================
-echo.
-echo JARVIS will be installed in:
-echo   "%TARGET%"
-echo.
-
-REM ------------------------------------------------------------
-REM  Check this PC and location
-REM ------------------------------------------------------------
-
-if /i not "%PROCESSOR_ARCHITECTURE%"=="AMD64" (
-    set "PROBLEM=JARVIS needs 64-bit Windows 10 or 11 on an Intel or AMD processor."
-    goto FAILED
-)
-if not exist "%SYS%\curl.exe" goto OLD_WINDOWS
-if not exist "%SYS%\tar.exe" goto OLD_WINDOWS
-
-if not "%HERE:~0,2%"=="\\" goto LOCAL_DRIVE
-set "PROBLEM=Copy this file to a folder on this PC. Network folders are not supported."
-goto FAILED
-:LOCAL_DRIVE
-
-if "%HERE:OneDrive=%"=="%HERE%" goto NOT_ONEDRIVE
-set "PROBLEM=This folder syncs with OneDrive. Move this file elsewhere, such as C:\Apps, and try again."
-goto FAILED
-:NOT_ONEDRIVE
-
-if exist "%TARGET%\.venv\Scripts\python.exe" goto SPACE_OK
-"%PS%" -NoProfile -Command "if ((New-Object IO.DriveInfo ($env:HERE.Substring(0,1))).AvailableFreeSpace -lt 13GB) { exit 1 }"
-if not errorlevel 1 goto SPACE_OK
-set "PROBLEM=This drive needs at least 13 GB of free space. Move this file to another drive and try again."
-goto FAILED
-:SPACE_OK
-
-if not exist "%TARGET%" goto TARGET_OK
-if exist "%TARGET%\.git" goto TARGET_OK
-set "PROBLEM=A JARVIS folder that this installer did not make is already here. Rename it and try again."
-goto FAILED
-:TARGET_OK
-
-REM ------------------------------------------------------------
-REM  Find Git, or download a private copy
-REM ------------------------------------------------------------
-
-set "GIT="
-set "GIT_IS_NEW="
-for %%G in (git.exe) do set "GIT=%%~$PATH:G"
-if defined GIT goto GIT_READY
-
-set "GIT=%TARGET%\.runtime\git\cmd\git.exe"
-if exist "%GIT%" goto GIT_READY
-
-set "GIT=%WORK%\git\cmd\git.exe"
-set "GIT_IS_NEW=1"
-if exist "%GIT%" goto GIT_READY
-
-echo [1/3] Downloading Git...
-if not exist "%WORK%" mkdir "%WORK%"
-if not exist "%WORK%" (
-    set "PROBLEM=This folder cannot be written to. Move this file to another folder and try again."
-    goto FAILED
-)
-
-set "ZIP=%WORK%\git.zip"
-set /a TRY=0
-:DOWNLOAD_GIT
-set /a TRY+=1
-"%SYS%\curl.exe" --fail --location --progress-bar --connect-timeout 30 --speed-limit 1000 --speed-time 60 --continue-at - --output "%ZIP%" "%GIT_URL%"
-if not errorlevel 1 goto CHECK_GIT
-REM 22: the server refused to resume, so start the download over.
-if "%ERRORLEVEL%"=="22" if exist "%ZIP%" del "%ZIP%"
-if %TRY% GEQ 5 (
-    set "PROBLEM=Git could not be downloaded. Check the internet connection and run this file again."
-    goto FAILED
-)
-echo Download interrupted. Retrying...
-"%SYS%\timeout.exe" /t 3 /nobreak >nul 2>&1
-goto DOWNLOAD_GIT
-
-:CHECK_GIT
-"%PS%" -NoProfile -Command "if ((Get-FileHash -LiteralPath $env:ZIP -Algorithm SHA256).Hash -ne $env:GIT_SHA) { exit 1 }"
-if not errorlevel 1 goto UNPACK_GIT
-del "%ZIP%"
-set "PROBLEM=The Git download was damaged, so it was not used. Run this file again."
-goto FAILED
-
-:UNPACK_GIT
-REM tar cannot open paths with non-English letters, so use relative names.
-pushd "%WORK%"
-if not exist unpack mkdir unpack
-"%SYS%\tar.exe" -xf git.zip -C unpack
-set "UNPACK_RESULT=%ERRORLEVEL%"
-popd
-if not "%UNPACK_RESULT%"=="0" (
-    set "PROBLEM=Git could not be unpacked. Run this file again."
-    goto FAILED
-)
-move "%WORK%\unpack" "%WORK%\git" >nul
-if not exist "%GIT%" (
-    set "PROBLEM=Git was unpacked, but it is incomplete. Delete the JARVIS-download folder and try again."
-    goto FAILED
-)
-
-:GIT_READY
-
-REM ------------------------------------------------------------
-REM  Download or update JARVIS
-REM ------------------------------------------------------------
-
-if exist "%TARGET%\.git" goto UPDATE
-echo.
-echo [2/3] Downloading JARVIS...
-echo If a GitHub window opens, sign in with an account that was invited to JARVIS.
-echo.
-"%GIT%" clone "%REPOSITORY%" "%TARGET%"
-if not errorlevel 1 goto DOWNLOADED
-set "PROBLEM=JARVIS could not be downloaded. Check that your GitHub account was invited to the project."
-goto FAILED
-
-:UPDATE
-echo.
-echo [2/3] Updating JARVIS...
-"%GIT%" -C "%TARGET%" pull --ff-only
-if errorlevel 1 (
-    echo.
-    echo [WARNING] The update was skipped. Continuing with the version already here.
-)
-
-:DOWNLOADED
-if not exist "%TARGET%\setup.bat" (
-    set "PROBLEM=The JARVIS folder is incomplete. Rename it and run this file again."
-    goto FAILED
-)
-
-REM Hand the private Git to setup so it is not downloaded twice.
-if not defined GIT_IS_NEW goto RUN_SETUP
-if exist "%TARGET%\.runtime\git" goto RUN_SETUP
-if not exist "%TARGET%\.runtime" mkdir "%TARGET%\.runtime"
-move "%WORK%\git" "%TARGET%\.runtime\git" >nul
-if errorlevel 1 goto RUN_SETUP
-del "%WORK%\git.zip" >nul 2>&1
-rd "%WORK%" >nul 2>&1
-
-REM ------------------------------------------------------------
-REM  Run the project's own setup
-REM ------------------------------------------------------------
-
-:RUN_SETUP
-echo.
-echo [3/3] Setting up JARVIS. This can take 20 minutes or more.
-echo.
-call "%TARGET%\setup.bat"
-exit /b %ERRORLEVEL%
-
-:OLD_WINDOWS
-set "PROBLEM=This version of Windows is too old. Install the latest Windows updates and try again."
-
-:FAILED
-echo.
-echo [ERROR] %PROBLEM%
+echo [ERROR] The JARVIS installer could not run on this PC. The message is above.
+echo Install the latest Windows updates, or ask whoever manages this PC.
 echo.
 pause
 exit /b 1
+
+# POWERSHELL PART
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+
+$shared = [hashtable]::Synchronized(@{
+    Here = $env:JARVIS_HERE.TrimEnd("\")
+    Text = "Checking this PC..."
+    Problem = ""
+    Done = $false
+    File = ""
+    Updated = $false
+    Repository = if ($env:JARVIS_REPOSITORY) { $env:JARVIS_REPOSITORY } else { "https://github.com/GaviiCode/project-jarvis-v1.git" }
+    # Official portable Git for Windows, pinned to one version and checksum.
+    GitUrl = if ($env:JARVIS_GIT_URL) { $env:JARVIS_GIT_URL } else { "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip" }
+    GitSha = "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28"
+})
+$shared.Target = Join-Path $shared.Here "JARVIS"
+
+$download = {
+    param($shared)
+    $ErrorActionPreference = "Stop"
+    $here = $shared.Here
+    $target = $shared.Target
+    $work = Join-Path $here "JARVIS-download"
+    $system = Join-Path $env:SystemRoot "System32"
+
+    function Invoke-Program([string]$File, [string]$Arguments, [string]$Folder = $here) {
+        # Run a program without a console window, and return its exit code.
+        $start = New-Object Diagnostics.ProcessStartInfo $File, $Arguments
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.WorkingDirectory = $Folder
+        $start.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0"
+        $process = [Diagnostics.Process]::Start($start)
+        $shared.ProcessId = $process.Id
+        $process.WaitForExit()
+        $shared.ProcessId = 0
+        return $process.ExitCode
+    }
+
+    try {
+        # Check this PC and location.
+        if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "JARVIS needs 64-bit Windows 10 or 11 on an Intel or AMD processor." }
+        if (-not (Test-Path -LiteralPath "$system\curl.exe") -or -not (Test-Path -LiteralPath "$system\tar.exe")) { throw "This version of Windows is too old. Install the latest Windows updates and try again." }
+        if ($here.StartsWith("\\")) { throw "Copy this file to a folder on this PC. Network folders are not supported." }
+        if ($here -match "OneDrive") { throw "This folder syncs with OneDrive. Move this file elsewhere, such as C:\Apps, and try again." }
+        if (-not (Test-Path -LiteralPath "$target\.venv\Scripts\python.exe") -and (New-Object IO.DriveInfo $here.Substring(0, 1)).AvailableFreeSpace -lt 13GB) {
+            throw "This drive needs at least 13 GB of free space. Free some space, or move this file to another drive, and try again."
+        }
+        if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath "$target\.git")) { throw "A JARVIS folder that this installer did not make is already here. Rename it and try again." }
+
+        # Find Git, or download a private copy.
+        $gitIsNew = $false
+        $found = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        $git = if ($found) { $found.Source } else { "$target\.runtime\git\cmd\git.exe" }
+        if (-not (Test-Path -LiteralPath $git)) {
+            $git = "$work\git\cmd\git.exe"
+            $gitIsNew = $true
+        }
+        if (-not (Test-Path -LiteralPath $git)) {
+            $shared.Text = "Downloading Git, which fetches JARVIS..."
+            try { New-Item -ItemType Directory -Force -Path $work | Out-Null } catch { throw "This folder cannot be written to. Move this file to another folder and try again." }
+            $zip = "$work\git.zip"
+            $shared.File = $zip
+            for ($try = 1; ; $try++) {
+                $code = Invoke-Program "$system\curl.exe" ('--fail --location --silent --connect-timeout 30 --speed-limit 1000 --speed-time 60 --continue-at - --output "{0}" "{1}"' -f $zip, $shared.GitUrl)
+                if ($code -eq 0) { break }
+                # 22, 33 and 36: the server refused to resume, so start the download over.
+                if ($code -in 22, 33, 36 -and (Test-Path -LiteralPath $zip)) { Remove-Item -LiteralPath $zip }
+                if ($try -ge 5) { throw "Git could not be downloaded. Check the internet connection and try again." }
+                Start-Sleep -Seconds 3
+            }
+            $shared.File = ""
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $shared.GitSha) {
+                Remove-Item -LiteralPath $zip
+                throw "The Git download was damaged, so it was not used. Try again."
+            }
+            # tar cannot open paths with non-English letters, so use relative names.
+            New-Item -ItemType Directory -Force -Path "$work\unpack" | Out-Null
+            if ((Invoke-Program "$system\tar.exe" "-xf git.zip -C unpack" $work) -ne 0) { throw "Git could not be unpacked. Try again." }
+            Move-Item -LiteralPath "$work\unpack" -Destination "$work\git"
+            if (-not (Test-Path -LiteralPath $git)) { throw "Git was unpacked, but it is incomplete. Delete the JARVIS-download folder and try again." }
+        }
+
+        # Download or update JARVIS.
+        if (Test-Path -LiteralPath "$target\.git") {
+            $shared.Text = "Updating JARVIS..."
+            $shared.Updated = $true
+            if ((Invoke-Program $git ('-C "{0}" pull --ff-only' -f $target)) -ne 0) {
+                $shared.Text = "The update was skipped. Continuing with the version already here."
+                Start-Sleep -Seconds 3
+            }
+        }
+        else {
+            $shared.Text = "Downloading JARVIS. If a GitHub window opens, sign in with an account that was invited to JARVIS."
+            if ((Invoke-Program $git ('clone "{0}" "{1}"' -f $shared.Repository, $target)) -ne 0) {
+                throw "JARVIS could not be downloaded. Check the internet connection, and that your GitHub account was invited to the project."
+            }
+        }
+        if (-not (Test-Path -LiteralPath "$target\setup.bat")) { throw "The JARVIS folder is incomplete. Rename it and try again." }
+
+        # Hand the private Git to setup so it is not downloaded twice.
+        if ($gitIsNew -and -not (Test-Path -LiteralPath "$target\.runtime\git")) {
+            try {
+                New-Item -ItemType Directory -Force -Path "$target\.runtime" | Out-Null
+                Move-Item -LiteralPath "$work\git" -Destination "$target\.runtime\git"
+                Remove-Item -LiteralPath "$work\git.zip" -ErrorAction SilentlyContinue
+                [IO.Directory]::Delete($work)
+            } catch { }
+        }
+        $shared.Text = "Opening JARVIS Setup..."
+    }
+    catch { $shared.Problem = $_.Exception.Message }
+    $shared.Done = $true
+}
+
+$window = [Windows.Markup.XamlReader]::Parse(@'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="JARVIS Setup" Width="540" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Background="#161616" Foreground="#EDEDED" FontFamily="Segoe UI" FontSize="14">
+  <StackPanel Margin="36,30">
+    <TextBlock x:Name="Heading" Text="Getting JARVIS" FontSize="26" FontWeight="SemiBold"/>
+    <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="#C4C4C4" Margin="0,10,0,18" MinHeight="40" AutomationProperties.LiveSetting="Polite"/>
+    <ProgressBar x:Name="Bar" IsIndeterminate="True" Height="6" Foreground="#4CC79E" Background="#2C2C2C" BorderThickness="0"/>
+    <TextBlock x:Name="Place" TextWrapping="Wrap" Foreground="#A9A9A9" FontSize="12" Margin="0,14,0,0"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+      <Button x:Name="Retry" Content="Try again" Padding="20,8" Margin="0,0,10,0" Background="#4CC79E" Foreground="#07120E" BorderThickness="0" Visibility="Collapsed"/>
+      <Button x:Name="Cancel" Content="Cancel" Padding="20,8" Background="#2A2A2A" Foreground="#EDEDED" BorderBrush="#3D3D3D"/>
+    </StackPanel>
+  </StackPanel>
+</Window>
+'@)
+$part = @{}
+foreach ($name in "Heading", "Message", "Bar", "Place", "Retry", "Cancel") { $part[$name] = $window.FindName($name) }
+$part.Place.Text = "JARVIS will be in $($shared.Target)"
+$job = @{ Shell = $null }
+
+function Start-Download {
+    $shared.Problem = ""; $shared.Done = $false; $shared.File = ""; $shared.ProcessId = 0
+    $part.Heading.Text = "Getting JARVIS"
+    $part.Bar.Visibility = "Visible"
+    $part.Retry.Visibility = "Collapsed"
+    $job.Shell = [PowerShell]::Create()
+    [void]$job.Shell.AddScript($download.ToString()).AddArgument($shared)
+    [void]$job.Shell.BeginInvoke()
+}
+
+$timer = New-Object Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMilliseconds(300)
+$timer.Add_Tick({
+    $part.Message.Text = $shared.Text
+    if ($shared.File -and (Test-Path -LiteralPath $shared.File)) { $part.Message.Text += " {0:N0} MB" -f ((Get-Item -LiteralPath $shared.File).Length / 1MB) }
+    if (-not $shared.Done) { return }
+    $shared.Done = $false
+    if ($shared.Problem) {
+        $part.Heading.Text = "JARVIS wasn't downloaded"
+        $part.Message.Text = $shared.Problem
+        $shared.Text = $shared.Problem
+        $part.Bar.Visibility = "Collapsed"
+        $part.Retry.Visibility = "Visible"
+        return
+    }
+    $timer.Stop()
+    # The project's own window takes over.
+    $option = if ($shared.Updated) { "-Update" } else { "" }
+    Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ".\setup.bat {0}"' -f $option) -WorkingDirectory $shared.Target -WindowStyle Hidden
+    $window.Close()
+})
+$part.Retry.Add_Click({ $shared.Text = "Checking this PC..."; Start-Download })
+$part.Cancel.Add_Click({ $window.Close() })
+$window.Add_Closed({
+    $timer.Stop()
+    if ($shared.ProcessId) { & (Join-Path $env:SystemRoot "System32\taskkill.exe") /PID $shared.ProcessId /T /F | Out-Null }
+})
+
+# Everything loaded, so the black console window is no longer needed.
+try {
+    $console = Add-Type -Name Console -Namespace JarvisInstaller -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);'
+    [void]$console::ShowWindow($console::GetConsoleWindow(), 0)
+} catch { }
+
+Start-Download
+$timer.Start()
+[void]$window.ShowDialog()

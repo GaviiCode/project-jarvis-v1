@@ -1,10 +1,9 @@
-import os
 import re
 
-from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
+from config.env_keys import read_key
 from providers.base_provider import BaseProvider
 from core.streaming.chunk import StreamChunk
 
@@ -39,23 +38,37 @@ class GeminiProvider(BaseProvider):
         model="gemini-flash-latest"
     ):
 
-        load_dotenv()
+        self.model = model
+        self._client = None
+        self._client_key = ""
 
-        api_key = os.getenv(
-            "GEMINI_API_KEY"
-        )
+        if not read_key("GEMINI_API_KEY"):
+
+            print(
+                "[GEMINI] No API key in .env, so Gemini can't be used yet."
+            )
+
+    @property
+    def client(self):
+        """Made on first use, because the key is optional."""
+
+        api_key = read_key("GEMINI_API_KEY")
 
         if not api_key:
 
             raise ValueError(
-                "GEMINI_API_KEY not found in .env"
+                "I need a Gemini API key for that. "
+                "Open JARVIS Setup and choose Change API keys."
             )
 
-        self.client = genai.Client(
-            api_key=api_key
-        )
+        if api_key != self._client_key:
 
-        self.model = model
+            self._client = genai.Client(
+                api_key=api_key
+            )
+            self._client_key = api_key
+
+        return self._client
 
     # ============================================================
     # CONFIG BUILDER

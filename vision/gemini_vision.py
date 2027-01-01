@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 
-from dotenv import load_dotenv
-
+from config.env_keys import read_key
 from config.settings import load_config
 from vision.elements import Observation
 
@@ -95,10 +93,9 @@ def _get_client():
             from google import genai
             from google.genai import types
 
-            load_dotenv()
-            key = os.getenv("GEMINI_API_KEY")
+            key = read_key("GEMINI_API_KEY")
             if not key:
-                raise VisionProblem("I need a Gemini API key to see the screen. Add GEMINI_API_KEY to the .env file.")
+                raise VisionProblem("I need a Gemini API key to see the screen. Open JARVIS Setup and choose Change API keys.")
             _client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS))
         return _client
 

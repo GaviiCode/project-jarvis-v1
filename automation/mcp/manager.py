@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 from dotenv import load_dotenv
 from automation.mcp.client import MCPClient
+from config.env_keys import clean
 
 load_dotenv()
 
@@ -885,10 +886,7 @@ def _get_env(
         name
     )
 
-    if value is None:
-        return None
-
-    value = value.strip()
+    value = clean(value)
 
     if not value:
         return None

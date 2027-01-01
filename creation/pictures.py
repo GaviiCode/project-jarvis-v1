@@ -5,10 +5,10 @@ from __future__ import annotations
 import base64
 import io
 import math
-import os
 import re
 from html import escape
 
+from config.env_keys import read_key
 from creation import browser, cloudflare, lineup
 from creation.writer import CreationProblem, Job, ask, ask_json
 
@@ -37,7 +37,7 @@ def paid_client(seconds: int = PAID_SECONDS):
 
     _get_client()  # Says what is missing when there is no key.
     return genai.Client(
-        api_key=os.environ["GEMINI_API_KEY"],
+        api_key=read_key("GEMINI_API_KEY"),
         http_options=types.HttpOptions(api_version="v1beta", timeout=seconds * 1000),
     )
 

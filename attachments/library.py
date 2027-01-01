@@ -20,10 +20,9 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 from attachments import reader
 from attachments.reader import Content, FileProblem
+from config.env_keys import read_key
 from config.groq_keys import hide_groq_keys
 from config.settings import load_config
 from creation.phrases import parse_command as parse_creation_command
@@ -503,11 +502,10 @@ def _get_client():
             from google import genai
             from google.genai import types
 
-            load_dotenv()
-            key = os.getenv("GEMINI_API_KEY")
-            if not key or key.startswith("your_"):
+            key = read_key("GEMINI_API_KEY")
+            if not key:
                 raise FileProblem(
-                    "I need a Gemini API key to see pictures and hear recordings. Add GEMINI_API_KEY to the .env file."
+                    "I need a Gemini API key to see pictures and hear recordings. Open JARVIS Setup and choose Change API keys."
                 )
             _client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=ANSWER_SECONDS * 1000))
         return _client

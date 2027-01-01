@@ -6,12 +6,31 @@ You need one file: `Install-JARVIS.bat`.
 
 1. Put it in the folder where JARVIS should live, for example `D:\Apps`. Avoid
    folders that sync with OneDrive.
-2. Double-click it. It creates a `JARVIS` folder next to itself.
-3. Sign in to GitHub if the browser asks, then answer the setup questions.
-4. Add a Groq or Gemini API key to `.env` when setup offers to open it.
-5. Double-click JARVIS on the desktop.
+2. Double-click it. A window opens and makes a `JARVIS` folder next to the file. Sign in to
+   GitHub if the browser asks.
+3. Choose Quick, or Custom for extras: offline AI, Nmap, Blood Browser and Hermes.
+4. Paste the API keys you want. Each is tested before it is saved, and Skip leaves one out.
+   April needs a Groq key or offline AI to answer. Everything else is optional.
+5. Wait while it installs, then choose Start JARVIS.
 
 Run the same file again to update or repair that folder.
+
+JARVIS Setup
+
+`JARVIS Setup` on the desktop opens the same window later:
+
+- Change API keys: add, replace or remove keys.
+- Check for problems: tests the internet, free space, packages, voice models, microphone,
+  ports and each saved key, and says how to fix what it finds.
+- Repair: puts back anything missing or broken. Keys and settings stay. Close JARVIS first.
+- Add extras: offline AI, Nmap, Blood Browser or Hermes.
+
+If an installation stops, the window explains why. Try again continues with the finished
+parts. Copy report copies details for whoever helps you, without your keys or Windows user
+name. Logs are in `.install-temp\logs`.
+
+If the window can't open, setup continues in a text console. To choose that yourself, run
+`setup.bat --text`.
 
 Inviting someone
 
@@ -59,27 +78,18 @@ setup. The default is the official `GaviiCode/holo-listener-aid` repository.
 
 Installing from an existing project folder
 
-Double-click `setup.bat` in project-jarvis-main and follow the prompts. It is safe
+Double-click `setup.bat` in project-jarvis-main and follow the window. It is safe
 to run again if something fails.
 
-The setup script creates .venv, downloads the GUI dependency when needed, installs requirements.txt, tries to install the optional Hermes Agent and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes` (setup continues with a warning if this fails), validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
+The setup script creates .venv, downloads the GUI dependency when needed, installs requirements.txt, installs the optional Hermes Agent, if you chose it, and its Spotify plugin into `.hermes-agent` with project-local data in `.hermes` (setup continues with a warning if this fails), validates the config, prepares .env, checks TTS/Ollama, installs GUI dependencies, builds the GUI, and tests the backend import.
 
 API keys
 
-After setup, edit:
+Open JARVIS Setup and choose Change API keys. The keys are kept in `.env`, which you can also
+edit yourself. Groq, Gemini and Cloudflare keys work straight away; restart JARVIS after
+changing the others.
 
-.env
-
-Add your own:
-
-GROQ_API_KEY
-
-GEMINI_API_KEY
-
-TAVILY_API_KEY
-
-Web search and webpage reading work through JARVIS’s built-in web MCP server
-without a Tavily key. `TAVILY_API_KEY` is optional.
+Web search and webpage reading need no key.
 
 Groq keys
 
@@ -352,7 +362,7 @@ Only scan what you own or have permission to test. Client systems also need a
 permission reference and dates, and JARVIS asks before each scan. Your home network
 is recognized by its router, so other networks are refused.
 
-Setup offers to install Nmap for more thorough scans. Without it, JARVIS checks
+Nmap, under Add extras in JARVIS Setup, makes scans more thorough. Without it, JARVIS checks
 common ports only.
 
 Targets, results, reports and an activity log stay in `%APPDATA%\JARVIS\security`.
@@ -492,7 +502,7 @@ directory or Python was not found:
 
 - Start JARVIS from the desktop shortcut, or from the folder where it was installed.
   Do not copy `start_jarvis.bat` elsewhere; it needs the files beside it.
-- If setup did not end with "APRIL IS READY", run `setup.bat` in that folder again.
+- If setup did not finish, run `setup.bat` in that folder again.
 
 If the GUI cannot start, the launcher says why and JARVIS continues by voice.
 

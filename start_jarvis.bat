@@ -51,25 +51,8 @@ REM ============================================================
 
 if exist "%PYTHON_EXE%" goto PYTHON_OK
 
-echo [ERROR] Setup has not finished in this folder. Python was not found:
-echo "%PYTHON_EXE%"
-echo.
-set "RUN_SETUP="
-set /p "RUN_SETUP=Run setup now? (Y/N) "
-if /i "%RUN_SETUP%"=="Y" goto RUN_SETUP
-if /i "%RUN_SETUP%"=="YES" goto RUN_SETUP
-echo.
-echo Run setup.bat in this folder, then start JARVIS again.
-pause
-exit /b 1
-
-:RUN_SETUP
+echo Setup has not finished in this folder. Opening JARVIS Setup...
 call "%BACKEND_DIR%\setup.bat"
-if not "%ERRORLEVEL%"=="0" exit /b 1
-if exist "%PYTHON_EXE%" goto PYTHON_OK
-echo [ERROR] Setup ended, but Python is still missing:
-echo "%PYTHON_EXE%"
-pause
 exit /b 1
 
 :PYTHON_OK
@@ -297,8 +280,10 @@ echo.
 echo [GUI] Starting Vite...
 echo.
 
-start "JARVIS GUI" /D "%GUI_DIR%" cmd /k ^
-"npm.cmd run dev -- --host %GUI_HOST% --port %GUI_PORT%"
+REM npm's launchers break in folders with an ampersand, so start Vite directly there.
+set "GUI_COMMAND=npm.cmd run dev -- --host %GUI_HOST% --port %GUI_PORT%"
+if not "%GUI_DIR:&=%"=="%GUI_DIR%" set "GUI_COMMAND=node.exe node_modules\vite\bin\vite.js dev --host %GUI_HOST% --port %GUI_PORT%"
+start "JARVIS GUI" /D "%GUI_DIR%" cmd /k "%GUI_COMMAND%"
 
 echo [GUI] Process launched.
 echo.
@@ -351,8 +336,8 @@ echo               CONTINUING WITHOUT THE GUI
 echo ============================================================
 echo.
 echo [WARNING] %GUI_PROBLEM%
-echo You can still talk to JARVIS. To repair the GUI, run setup.bat in:
-echo "%BACKEND_DIR%"
+echo You can still talk to JARVIS. To repair the GUI, open JARVIS Setup on
+echo the desktop and choose Repair.
 echo.
 
 goto WAKE_JARVIS

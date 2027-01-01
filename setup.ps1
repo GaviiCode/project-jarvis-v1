@@ -2,6 +2,17 @@
 # APRIL - PORTABLE SETUP SCRIPT
 # ============================================================
 
+param(
+    # Used by the JARVIS Setup window: never ask, and install only the chosen extras.
+    [switch]$Unattended,
+    [switch]$WithOfflineAI,
+    [switch]$WithNmap,
+    [switch]$WithBloodBrowser,
+    [switch]$WithHermes,
+    # Progress for the window, one JSON object per line.
+    [string]$EventFile
+)
+
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $ProgressPreference = "SilentlyContinue"
@@ -63,11 +74,41 @@ function Restore-AprilEnvironment {
     }
 }
 
+function Send-SetupEvent {
+    # Tell the JARVIS Setup window what is happening.
+    param([string]$Kind, [string]$Text = "", [string]$Path = "")
+
+    if (-not $EventFile) { return }
+    $line = ConvertTo-Json -Compress -InputObject @{ kind = $Kind; text = $Text; path = $Path }
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            [System.IO.File]::AppendAllText($EventFile, $line + "`n")
+            return
+        }
+        catch { Start-Sleep -Milliseconds 50 }
+    }
+}
+
+function Confirm-Extra {
+    # Ask in the console, or use what was chosen in the window.
+    param([string]$Question, [bool]$Chosen)
+
+    if ($Unattended) { return $Chosen }
+    return (Read-Host "$Question (Y/N)") -match "^(y|yes)$"
+}
+
+if ($Unattended) {
+    # A hidden question would wait forever. Git's own sign-in window still opens.
+    $env:GIT_TERMINAL_PROMPT = "0"
+    $env:PIP_NO_INPUT = "1"
+}
+
 # Restore the caller's environment if setup terminates unexpectedly.
 trap {
     Write-Host ""
     Write-Host "[ERROR] $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Setup stopped at line $($_.InvocationInfo.ScriptLineNumber). It is safe to run setup.bat again."
+    Send-SetupEvent "error" $_.Exception.Message
     Restore-AprilEnvironment
     exit 1
 }
@@ -112,14 +153,17 @@ $freeGB = [math]::Round($driveInfo.AvailableFreeSpace / 1GB, 2)
 Write-Host "[STORAGE] Installation root: $AprilRoot"
 Write-Host "[STORAGE] Available space: $freeGB GB"
 
-if ($driveInfo.AvailableFreeSpace -lt 12GB) {
-    throw "Insufficient installation-drive space. At least 12 GB is required; detected $freeGB GB."
+# Most of the space is already used once the Python environment exists.
+$neededGB = if (Test-Path -LiteralPath (Join-Path $AprilRoot ".venv\Scripts\python.exe")) { 2 } else { 12 }
+if ($driveInfo.AvailableFreeSpace -lt $neededGB * 1GB) {
+    throw "Insufficient installation-drive space. At least $neededGB GB is required; detected $freeGB GB."
 }
 
 Write-Host "[OK] Project-local temporary storage and caches prepared" -ForegroundColor Green
 
 
 function Step($Message) {
+    Send-SetupEvent "step" $Message
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Cyan
     Write-Host " $Message" -ForegroundColor Cyan
@@ -127,6 +171,11 @@ function Step($Message) {
 }
 function OK($Message)    { Write-Host "[OK] $Message" -ForegroundColor Green }
 function Warn($Message) { Write-Host "[WARNING] $Message" -ForegroundColor Yellow }
+function Report-Problem($Message) {
+    # Something optional failed. Setup goes on, and the window lists it at the end.
+    Warn $Message
+    Send-SetupEvent "problem" $Message
+}
 
 function Receive-File {
     # Download with Windows' built-in curl, resuming after dropped connections.
@@ -137,13 +186,15 @@ function Receive-File {
 
     $curl = Join-Path $env:SystemRoot "System32\curl.exe"
     $attempts = 5
+    $progress = if ($Unattended) { @("--silent", "--show-error") } else { @("--progress-bar") }
+    Send-SetupEvent "download" (Split-Path -Leaf ($OutFile -replace '\.partial$', '')) $OutFile
 
     for ($attempt = 1; $attempt -le $attempts; $attempt++) {
-        & $curl --fail --location --progress-bar `
+        & $curl --fail --location @progress `
             --connect-timeout 30 --speed-limit 1000 --speed-time 60 `
             --continue-at - --output $OutFile $Url
         $code = $LASTEXITCODE
-        if ($code -eq 0) { return }
+        if ($code -eq 0) { Send-SetupEvent "downloaded"; return }
 
         # 22, 33 and 36: the server refused the request or the resume, so start over.
         if ($code -in @(22, 33, 36) -and (Test-Path -LiteralPath $OutFile)) {
@@ -307,7 +358,7 @@ function Install-SignedExe {
     return $process.ExitCode
 }
 
-Clear-Host
+if (-not $Unattended) { Clear-Host }
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "                    APRIL SETUP" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
@@ -366,7 +417,7 @@ if ((Find-Ollama) -and (Test-OllamaModel)) {
 } else {
     Write-Host "Offline AI (Ollama with $ollamaModel) lets April answer without Groq or Gemini."
     Write-Host "It is optional and downloads about 7 GB."
-    $installOllama = (Read-Host "Install offline AI? (Y/N)") -match "^(y|yes)$"
+    $installOllama = Confirm-Extra "Install offline AI?" $WithOfflineAI
 }
 
 function Find-Nmap {
@@ -386,7 +437,7 @@ if (Find-Nmap) {
     OK "Nmap is already installed"
 } else {
     Write-Host "Nmap makes April's security checks more thorough. It is optional (about 40 MB)."
-    if ((Read-Host "Install Nmap? (Y/N)") -match "^(y|yes)$") {
+    if (Confirm-Extra "Install Nmap?" $WithNmap) {
         # The free edition's network driver cannot be installed silently, so the
         # user clicks through Nmap's own installer.
         Write-Host "Follow the Nmap installer when it opens. The default choices are fine."
@@ -401,7 +452,7 @@ if (Find-Nmap) {
             OK "Nmap installed"
         }
         catch {
-            Warn "$($_.Exception.Message)"
+            Report-Problem "Nmap: $($_.Exception.Message)"
             Warn "Continuing with April's built-in checks. Run setup again to retry."
         }
     }
@@ -428,7 +479,7 @@ if (Test-Path -LiteralPath $bloodBrowser) {
     Write-Host "Blood Browser lets April read web pages that stay empty until their scripts run."
     Write-Host "It is optional (about 40 MB)."
     Warn "Its Windows version is experimental and has had no security audit."
-    if ((Read-Host "Install Blood Browser? (Y/N)") -match "^(y|yes)$") {
+    if (Confirm-Extra "Install Blood Browser?" $WithBloodBrowser) {
         try {
             Download-VerifiedFile `
                 -Url "https://github.com/context-dot-dev/blood-browser/releases/download/v0.1.14/blood-browser-windows-x64.exe" `
@@ -437,10 +488,19 @@ if (Test-Path -LiteralPath $bloodBrowser) {
                 -ExpectedSha256 "a74897d5076d1636c3333e40a01f2fd25e486b1813a38a1840d026a4bfe3762b"
         }
         catch {
-            Warn "$($_.Exception.Message)"
+            Report-Problem "Blood Browser: $($_.Exception.Message)"
             Warn "Continuing with April's built-in page reader. Run setup again to retry."
         }
     }
+}
+
+Write-Host ""
+$installHermes = $true
+if (Test-Path -Path (Join-Path ([Management.Automation.WildcardPattern]::Escape($AprilRoot)) ".hermes\bin\hermes.*")) {
+    OK "Hermes Agent is already installed. It will be updated."
+} else {
+    Write-Host "Hermes Agent is a separate assistant you can ask through April. It is optional."
+    $installHermes = Confirm-Extra "Install Hermes Agent?" $WithHermes
 }
 
 Step "CHECKING MICROSOFT VISUAL C++ RUNTIME"
@@ -470,7 +530,7 @@ if ($vcRuntime -and $vcRuntime.Installed -eq 1 -and $vcRuntime.Minor -ge 40) {
         OK "Visual C++ runtime installed"
     }
     catch {
-        Warn "$($_.Exception.Message)"
+        Report-Problem "Visual C++ runtime: $($_.Exception.Message)"
         Warn "Continuing, but speech will not load without the Visual C++ runtime."
     }
 }
@@ -755,7 +815,7 @@ if ($installOllama) {
         OK "Offline AI ready: $ollamaModel"
     }
     catch {
-        Warn "$($_.Exception.Message)"
+        Report-Problem "Offline AI: $($_.Exception.Message)"
         Warn "Continuing without offline AI. Run setup again later to retry."
     }
 } elseif ((Find-Ollama) -and (Test-OllamaModel)) {
@@ -992,7 +1052,7 @@ OK "Node.js and npm verified"
 }
 catch {
     $GuiProblem = "Node.js is not available. $($_.Exception.Message)"
-    Warn $GuiProblem
+    Report-Problem "JARVIS window: $GuiProblem"
     Warn "Continuing without the GUI."
 }
 
@@ -1054,81 +1114,11 @@ if ($NodeReady) {
     }
     catch {
         $GuiProblem = $_.Exception.Message
-        Warn $GuiProblem
+        Report-Problem "JARVIS window: $GuiProblem"
         Warn "Continuing without the GUI."
     }
 } else {
     Warn "Skipped because Node.js is not available."
-}
-
-Step "INSTALLING HERMES AGENT (OPTIONAL)"
-
-# Hermes is an optional add-on. April runs without it, so a failure here is
-# reported as a warning and never stops the rest of setup.
-$HermesHome = Join-Path $AprilRoot ".hermes"
-$HermesInstallDir = Join-Path $AprilRoot ".hermes-agent"
-$HermesReady = $false
-$originalHermesHome = $env:HERMES_HOME
-
-try {
-    # Always fetch the current installer instead of reusing an old download.
-    $hermesStamp = Get-Date -Format "yyyyMMddHHmmssfff"
-    $HermesInstaller = Join-Path $DownloadRoot "hermes-install-$hermesStamp.ps1"
-
-    Download-VerifiedFile `
-        -Url "https://hermes-agent.nousresearch.com/install.ps1" `
-        -Destination $HermesInstaller `
-        -MinimumBytes 1000
-
-    # Run in a child process so the installer cannot exit or alter this script.
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $HermesInstaller `
-        -NonInteractive `
-        -Channel stable `
-        -HermesHome $HermesHome `
-        -InstallDir $HermesInstallDir
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "The Hermes installer exited with code $LASTEXITCODE."
-    }
-
-    $hermesExecutable = @(
-        (Join-Path $HermesHome "bin\hermes.exe"),
-        (Join-Path $HermesHome "bin\hermes.cmd")
-    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-
-    if (-not $hermesExecutable) {
-        throw "Hermes was installed, but its command was not found in $HermesHome\bin."
-    }
-
-    $HermesReady = $true
-    OK "Hermes Agent installed: $hermesExecutable"
-
-    # Keep the plugin in the project-local Hermes home.
-    $env:HERMES_HOME = $HermesHome
-
-    & $hermesExecutable plugins install spotify
-    if ($LASTEXITCODE -ne 0) {
-        throw "The Hermes Spotify plugin could not be installed."
-    }
-
-    & $hermesExecutable tools enable spotify
-    if ($LASTEXITCODE -ne 0) {
-        throw "The Hermes Spotify tools could not be enabled."
-    }
-
-    OK "Hermes Spotify plugin installed and enabled"
-}
-catch {
-    Warn "$($_.Exception.Message)"
-    Warn "Continuing without it. Run setup.ps1 again later to retry."
-}
-finally {
-    if ($null -eq $originalHermesHome) {
-        Remove-Item Env:HERMES_HOME -ErrorAction SilentlyContinue
-    }
-    else {
-        $env:HERMES_HOME = $originalHermesHome
-    }
 }
 
 function Test-AprilGuiDependencies {
@@ -1346,7 +1336,13 @@ if ($GuiReady) {
 
         Step "BUILDING GUI"
 
-        & $npmExecutable run build
+        # npm's launchers break in folders with an ampersand, so start Vite directly there.
+        $viteScript = Join-Path $GuiRoot "node_modules\vite\bin\vite.js"
+        if ($GuiRoot.Contains("&") -and (Test-Path -LiteralPath $viteScript)) {
+            & $nodeExecutable $viteScript build
+        } else {
+            & $npmExecutable run build
+        }
 
         if ($LASTEXITCODE -ne 0) {
             throw "GUI build failed."
@@ -1357,7 +1353,7 @@ if ($GuiReady) {
     catch {
         $GuiReady = $false
         $GuiProblem = $_.Exception.Message
-        Warn $GuiProblem
+        Report-Problem "JARVIS window: $GuiProblem"
         Warn "Continuing without the GUI."
     }
     finally {
@@ -1365,6 +1361,80 @@ if ($GuiReady) {
     }
 } else {
     Warn "Skipped because the GUI is not available."
+}
+
+Step "INSTALLING HERMES AGENT (OPTIONAL)"
+
+# Hermes is an optional add-on. April runs without it, so a failure here is
+# reported as a warning and never stops the rest of setup.
+$HermesHome = Join-Path $AprilRoot ".hermes"
+$HermesInstallDir = Join-Path $AprilRoot ".hermes-agent"
+$HermesReady = $false
+$originalHermesHome = $env:HERMES_HOME
+
+if (-not $installHermes) {
+    Write-Host "Hermes Agent was not chosen."
+} else {
+try {
+    # Always fetch the current installer instead of reusing an old download.
+    $hermesStamp = Get-Date -Format "yyyyMMddHHmmssfff"
+    $HermesInstaller = Join-Path $DownloadRoot "hermes-install-$hermesStamp.ps1"
+
+    Download-VerifiedFile `
+        -Url "https://hermes-agent.nousresearch.com/install.ps1" `
+        -Destination $HermesInstaller `
+        -MinimumBytes 1000
+
+    # Run in a child process so the installer cannot exit or alter this script.
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $HermesInstaller `
+        -NonInteractive `
+        -Channel stable `
+        -HermesHome $HermesHome `
+        -InstallDir $HermesInstallDir
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Hermes installer exited with code $LASTEXITCODE."
+    }
+
+    $hermesExecutable = @(
+        (Join-Path $HermesHome "bin\hermes.exe"),
+        (Join-Path $HermesHome "bin\hermes.cmd")
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+
+    if (-not $hermesExecutable) {
+        throw "Hermes was installed, but its command was not found in $HermesHome\bin."
+    }
+
+    $HermesReady = $true
+    OK "Hermes Agent installed: $hermesExecutable"
+
+    # Keep the plugin in the project-local Hermes home.
+    $env:HERMES_HOME = $HermesHome
+
+    & $hermesExecutable plugins install spotify
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Hermes Spotify plugin could not be installed."
+    }
+
+    & $hermesExecutable tools enable spotify
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Hermes Spotify tools could not be enabled."
+    }
+
+    OK "Hermes Spotify plugin installed and enabled"
+}
+catch {
+    Report-Problem "Hermes: $($_.Exception.Message)"
+    Warn "Continuing without it. Run setup.ps1 again later to retry."
+}
+finally {
+    if ($null -eq $originalHermesHome) {
+        Remove-Item Env:HERMES_HOME -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:HERMES_HOME = $originalHermesHome
+    }
+}
 }
 
 Step "TESTING BACKEND"
@@ -1385,7 +1455,7 @@ if (-not $NodeReady) {
 foreach ($connector in $connectors) {
     Write-Host "[CONNECTOR] $connector"
     if (-not (Invoke-NpmDownload -Arguments @("exec", "--yes", "--package=$connector", "--", "node", "--version") -Attempts 2)) {
-        Warn "Could not download $connector. April will try again when it starts."
+        Report-Problem "Could not download $connector. April will try again when it starts."
     }
 }
 
@@ -1427,33 +1497,39 @@ if ($GuiReady) {
 Write-Host "[OK] Backend import passed"
 if ($HermesReady) {
     Write-Host "[OK] Hermes Agent installed"
-} else {
+} elseif ($installHermes) {
     Warn "Hermes Agent is not installed (optional)"
 }
 Write-Host ""
 Step "FINISHING UP"
 
 $launcher = Join-Path $AprilRoot "start_jarvis.bat"
-try {
-    $shortcutPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "JARVIS.lnk"
-    $shortcutExists = Test-Path -LiteralPath $shortcutPath
+
+function Set-DesktopShortcut {
+    # An older shortcut may still open a previous JARVIS folder.
+    param([string]$Name, [string]$Target, [string]$Description)
+
+    $shortcutPath = Join-Path ([Environment]::GetFolderPath("Desktop")) "$Name.lnk"
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
-    if ($shortcutExists -and $shortcut.TargetPath -eq $launcher) {
-        OK "Desktop shortcut already opens this folder"
-    } else {
-        # An older shortcut may still open a previous JARVIS folder.
-        $shortcut.TargetPath = $launcher
-        $shortcut.WorkingDirectory = $AprilRoot
-        $shortcut.Save()
-        if ($shortcutExists) {
-            OK "Desktop shortcut updated to open this folder"
-        } else {
-            OK "Desktop shortcut created: JARVIS"
-        }
-    }
+    $shortcut.TargetPath = $Target
+    $shortcut.WorkingDirectory = $AprilRoot
+    $shortcut.Description = $Description
+    $icon = Join-Path $AprilRoot "installer\jarvis.ico"
+    if (Test-Path -LiteralPath $icon) { $shortcut.IconLocation = "$icon,0" }
+    if ($Name -eq "JARVIS Setup") { $shortcut.WindowStyle = 7 }
+    $shortcut.Save()
+}
+
+# JARVIS_NO_SHORTCUTS is for trying an installation without changing the desktop.
+if (-not $env:JARVIS_NO_SHORTCUTS) {
+try {
+    Set-DesktopShortcut "JARVIS" $launcher "Start JARVIS"
+    Set-DesktopShortcut "JARVIS Setup" (Join-Path $AprilRoot "setup.bat") "Change API keys, check for problems or repair JARVIS"
+    OK "Desktop shortcuts ready: JARVIS and JARVIS Setup"
 }
 catch {
-    Warn "Could not create a desktop shortcut. Start April with $launcher"
+    Report-Problem "Could not create the desktop shortcuts. Start JARVIS with $launcher"
+}
 }
 
 $envText = Get-Content -LiteralPath $envFile -Raw
@@ -1467,7 +1543,7 @@ if ($hasCloudKey) {
     } else {
         Warn "April cannot answer until you add a Groq or Gemini key to .env."
     }
-    if ((Read-Host "Open .env in Notepad now? (Y/N)") -match "^(y|yes)$") {
+    if (Confirm-Extra "Open .env in Notepad now?" $false) {
         Start-Process notepad.exe -ArgumentList ('"{0}"' -f $envFile)
     }
 }
@@ -1482,4 +1558,5 @@ if ($GuiReady) {
     Write-Host "Reason: $GuiProblem"
     Write-Host "Run setup.bat again to retry the GUI."
 }
+Send-SetupEvent "done"
 Restore-AprilEnvironment
