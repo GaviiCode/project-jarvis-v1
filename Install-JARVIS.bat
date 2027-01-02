@@ -18,6 +18,7 @@ set "JARVIS_INSTALLER=%~f0"
 set "JARVIS_HERE=%~dp0"
 set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 
+echo Opening JARVIS Setup...
 "%PS%" -NoProfile -ExecutionPolicy Bypass -STA -Command "$text = [IO.File]::ReadAllText($env:JARVIS_INSTALLER); $part = $text.Substring($text.LastIndexOf('# POWERSHELL PART')); & ([ScriptBlock]::Create($part))"
 if not errorlevel 1 exit /b 0
 
@@ -30,6 +31,25 @@ exit /b 1
 
 # POWERSHELL PART
 $ErrorActionPreference = "Stop"
+
+# First run this same part again without a console, because Windows Terminal ignores
+# requests to hide one. The console waits until the window is visible, then closes.
+$readyName = $env:JARVIS_READY
+Remove-Item Env:JARVIS_READY -ErrorAction SilentlyContinue
+if (-not $readyName) {
+    $readyName = "Local\JarvisInstaller-$PID"
+    $ready = New-Object Threading.EventWaitHandle $false, "ManualReset", $readyName
+    $start = New-Object Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $start.Arguments = '-NoProfile -ExecutionPolicy Bypass -STA -Command "$text = [IO.File]::ReadAllText($env:JARVIS_INSTALLER); $part = $text.Substring($text.LastIndexOf(''# POWERSHELL '' + ''PART'')); & ([ScriptBlock]::Create($part))"'
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.EnvironmentVariables["JARVIS_READY"] = $readyName
+    $process = [Diagnostics.Process]::Start($start)
+    while (-not $ready.WaitOne(200) -and -not $process.HasExited) { }
+    if (-not $process.HasExited -or $process.ExitCode -eq 0) { exit 0 }
+    # It could not start, so carry on here, where the message can be read.
+    $readyName = ""
+}
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 
 $shared = [hashtable]::Synchronized(@{
@@ -203,12 +223,11 @@ $window.Add_Closed({
     if ($shared.ProcessId) { & (Join-Path $env:SystemRoot "System32\taskkill.exe") /PID $shared.ProcessId /T /F | Out-Null }
 })
 
-# Everything loaded, so the black console window is no longer needed.
-try {
-    $console = Add-Type -Name Console -Namespace JarvisInstaller -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);'
-    [void]$console::ShowWindow($console::GetConsoleWindow(), 0)
-} catch { }
-
-Start-Download
-$timer.Start()
+# Draw the window before the work starts, so it isn't blank on a slow PC.
+$window.Add_ContentRendered({
+    # The console may have been closed already.
+    try { if ($readyName) { [void][Threading.EventWaitHandle]::OpenExisting($readyName).Set() } } catch { }
+    Start-Download
+    $timer.Start()
+})
 [void]$window.ShowDialog()

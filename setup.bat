@@ -5,7 +5,11 @@ set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 if /i "%~1"=="--text" goto TEXT
 if not exist "%~dp0installer\JarvisSetup.ps1" goto TEXT
-start "" /D "%~dp0." "%PS%" -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%~dp0installer\JarvisSetup.ps1" %1
+set "JARVIS_SETUP_ROOT=%~dp0"
+set "JARVIS_SETUP_OPTION=%~1"
+REM Start the window without a console. Windows Terminal ignores requests to hide one later.
+"%PS%" -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $quote = [char]34; $start = New-Object Diagnostics.ProcessStartInfo $env:PS; $start.Arguments = '-NoProfile -ExecutionPolicy Bypass -STA -File ' + $quote + $env:JARVIS_SETUP_ROOT + 'installer\JarvisSetup.ps1' + $quote + ' ' + $env:JARVIS_SETUP_OPTION; $start.WorkingDirectory = $env:JARVIS_SETUP_ROOT; $start.UseShellExecute = $false; $start.CreateNoWindow = $true; [void][Diagnostics.Process]::Start($start)"
+if errorlevel 1 goto TEXT
 exit /b 0
 
 :TEXT

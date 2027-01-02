@@ -283,6 +283,8 @@ echo.
 REM npm's launchers break in folders with an ampersand, so start Vite directly there.
 set "GUI_COMMAND=npm.cmd run dev -- --host %GUI_HOST% --port %GUI_PORT%"
 if not "%GUI_DIR:&=%"=="%GUI_DIR%" set "GUI_COMMAND=node.exe node_modules\vite\bin\vite.js dev --host %GUI_HOST% --port %GUI_PORT%"
+REM Keep the GUI's server on this PC only, so Windows Firewall has nothing to ask.
+set NODE_OPTIONS=%NODE_OPTIONS% --require="%BACKEND_DIR:\=/%/scripts/local_only.cjs"
 start "JARVIS GUI" /D "%GUI_DIR%" cmd /k "%GUI_COMMAND%"
 
 echo [GUI] Process launched.

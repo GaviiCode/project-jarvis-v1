@@ -1,14 +1,20 @@
 """The parts of JARVIS Setup that save keys, check them and explain problems."""
 
+import asyncio
 import json
 import re
+import shutil
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
+
+from automation.mcp import manager
+from voice import voice_assistant
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "installer"
@@ -269,3 +275,95 @@ def test_single_file_installer_parses(tmp_path):
     part = tmp_path / "part.ps1"
     part.write_text(text[text.rindex("# POWERSHELL PART"):], encoding="ascii")
     assert run(f"$e=$null;$t=$null;$null=[Management.Automation.Language.Parser]::ParseFile('{part}',[ref]$t,[ref]$e); @($e).Count", tmp_path) == 0
+
+
+def test_single_file_installer_finds_its_powershell_part():
+    """It looks for the last marker, so the text after it must not repeat the marker."""
+
+    text = (ROOT / "Install-JARVIS.bat").read_text(encoding="ascii")
+    assert text[text.rindex("# POWERSHELL PART"):].startswith("# POWERSHELL PART\n$ErrorActionPreference")
+
+
+def test_setup_opens_without_a_console(tmp_path):
+    folder = tmp_path / "My PC & more"
+    (folder / "installer").mkdir(parents=True)
+    (folder / "setup.bat").write_bytes((ROOT / "setup.bat").read_bytes())
+    (folder / "installer" / "JarvisSetup.ps1").write_text(
+        "param([switch]$Update)\n"
+        "$native = Add-Type -Name N -Namespace T -PassThru -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern IntPtr GetConsoleWindow();'\n"
+        "Set-Content \"$PSScriptRoot\\part.txt\" \"$Update $([int64]$native::GetConsoleWindow()) $((Get-Location).Path)\"\n"
+        "Move-Item \"$PSScriptRoot\\part.txt\" \"$PSScriptRoot\\seen.txt\"\n", encoding="ascii")
+    done = subprocess.run(["cmd.exe", "/c", r".\setup.bat -Update"], cwd=folder, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr
+    seen = folder / "installer" / "seen.txt"
+    for _ in range(300):
+        if seen.exists():
+            break
+        time.sleep(0.1)
+    assert seen.read_text().strip().rstrip("\\") == f"True 0 {folder}"
+
+
+# -- starting JARVIS -----------------------------------------------------
+
+def test_gui_server_stays_on_this_pc(tmp_path):
+    """Opening a port to the whole network, even for a moment, makes Windows Firewall ask."""
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed")
+    launcher = (ROOT / "start_jarvis.bat").read_text(encoding="ascii")
+    assert launcher.index("scripts/local_only.cjs") < launcher.index('start "JARVIS GUI"')
+    script = """const net = require("net");
+        const calls = [[0], [0, () => {}], [0, 50], [0, "0.0.0.0"], [0, "::"], [{ port: 0, host: "::" }], [{ port: 0 }], []];
+        (async () => { for (const call of calls) await new Promise((next) => {
+            const server = net.createServer().on("listening", () => { console.log(server.address().address); server.close(next); });
+            server.listen(...call);
+        }); })();"""
+    done = subprocess.run([node, "--require", str(ROOT / "scripts" / "local_only.cjs"), "-e", script],
+                          capture_output=True, text=True, timeout=60)
+    assert done.stdout.split() == ["127.0.0.1"] * 8, done.stderr
+
+
+@pytest.mark.parametrize("client_id,secret,ready", [("", "", False), ("abc", "", False), ("your_id", "s", False), ("abc", "s", True)])
+def test_spotify_needs_both_keys(monkeypatch, client_id, secret, ready):
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", client_id)
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", secret)
+    monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
+    assert manager.spotify_is_set_up() is ready
+
+
+def test_gmail_needs_its_sign_in_file(monkeypatch, tmp_path):
+    """The connector looks in the account's folder and in the folder JARVIS runs in."""
+
+    saved = tmp_path / "account" / "gcp-oauth.keys.json"
+    saved.parent.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager, "active_paths", lambda: (saved, saved.with_name("credentials.json")))
+    assert not manager.gmail_is_set_up()
+    for place in (saved, tmp_path / saved.name):
+        place.write_text("{}")
+        assert manager.gmail_is_set_up()
+        place.unlink()
+
+
+def test_connectors_that_are_not_set_up_are_not_started(monkeypatch):
+    started = []
+
+    class Connector:
+        async def connect_server(self, config):
+            started.append(config.name)
+
+        async def discover_server(self, name):
+            return []
+
+    monkeypatch.setattr(voice_assistant, "spotify_is_set_up", lambda: False)
+    monkeypatch.setattr(voice_assistant, "gmail_is_set_up", lambda: False)
+    april = voice_assistant.VoiceAssistant.__new__(voice_assistant.VoiceAssistant)
+    april.mcp_manager = april.mcp_registry = Connector()
+    asyncio.run(april._connect_mcp_servers())
+    assert started == ["web"]
+
+    said = []
+    april._speak_and_finish = said.append
+    april.handle_mcp_tool_request({"server": "spotify", "tool": "pausePlayback"})
+    assert said == [manager.SPOTIFY_NOT_SET_UP]
