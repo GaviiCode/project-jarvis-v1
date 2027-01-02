@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1016">
+<title>Call JARVIS</title>
+<style>
+  :root { color-scheme: dark; --ink: #e8eef4; --soft: #94a3b3; --line: #273341; --go: #2fbf71; --end: #e5484d; --glow: #59c2e8; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+    padding: max(32px, env(safe-area-inset-top)) 24px max(28px, env(safe-area-inset-bottom));
+    background: #0b1016; color: var(--ink); font: 17px/1.5 system-ui, sans-serif;
+  }
+  h1 { margin: 0; font-size: 30px; font-weight: 600; letter-spacing: .06em; }
+  #status { margin: 4px 0 0; color: var(--soft); min-height: 1.5em; text-align: center; }
+  #orb {
+    width: 132px; height: 132px; margin: 36px 0 28px; border-radius: 50%; flex: none;
+    border: 2px solid var(--line); background: radial-gradient(circle, #16303d, #0e1821 70%);
+    transition: border-color .2s, box-shadow .2s;
+  }
+  #orb.listening { border-color: var(--go); }
+  #orb.thinking { border-color: var(--soft); border-style: dashed; animation: turn 3s linear infinite; }
+  #orb.speaking { border-color: var(--glow); box-shadow: 0 0 44px #59c2e866; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #orb { animation: none !important; } }
+  #words { flex: 1; width: 100%; max-width: 460px; overflow-wrap: anywhere; }
+  #words p { margin: 0 0 14px; }
+  #you { color: var(--soft); }
+  form, #controls { width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 14px; }
+  #controls { flex-direction: row; }
+  label { color: var(--soft); font-size: 15px; }
+  input {
+    width: 100%; margin-top: 6px; padding: 13px; border-radius: 12px; border: 1px solid var(--line);
+    background: #121a23; color: var(--ink); font-size: 22px; text-align: center; letter-spacing: .25em;
+  }
+  button { flex: 1; min-height: 56px; border: 0; border-radius: 28px; font: 600 18px system-ui, sans-serif; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--glow); outline-offset: 2px; }
+  button:disabled { opacity: .5; }
+  #call { background: var(--go); color: #04150b; }
+  #hangup { background: var(--end); color: #190304; }
+  #mute { background: #1d2833; color: var(--ink); }
+  #mute[aria-pressed="true"] { background: var(--ink); color: #0b1016; }
+</style>
+</head>
+<body>
+<h1>JARVIS</h1>
+<p id="status" role="status">Ready to call</p>
+<div id="orb" aria-hidden="true"></div>
+<div id="words"><p id="you"></p><p id="reply"></p></div>
+<form id="start">
+  <label>PIN
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" required>
+  </label>
+  <button id="call">Call</button>
+</form>
+<div id="controls" hidden>
+  <button id="mute" type="button" aria-pressed="false">Mute</button>
+  <button id="hangup" type="button">Hang up</button>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+// Turns the microphone's sound into 16 kHz, 16-bit sound, 0.1 seconds at a time.
+const WORKLET = `
+registerProcessor("caller", class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.step = sampleRate / 16000;
+    this.left = this.step; this.sum = 0;
+    this.out = new Int16Array(1600); this.size = 0;
+  }
+  process(inputs) {
+    const input = inputs[0][0];
+    if (!input) return true;
+    for (const sample of input) {
+      let share = 1;
+      // Each new sample is the average of the old ones it covers.
+      while (share >= this.left) {
+        this.sum += sample * this.left;
+        share -= this.left;
+        const value = Math.max(-1, Math.min(1, this.sum / this.step));
+        this.out[this.size++] = value * 32767;
+        this.sum = 0; this.left = this.step;
+        if (this.size === this.out.length) {
+          this.port.postMessage(this.out.buffer, [this.out.buffer]);
+          this.out = new Int16Array(1600); this.size = 0;
+        }
+      }
+      this.sum += sample * share;
+      this.left -= share;
+    }
+    return true;
+  }
+});`;
+
+let call = null;
+
+function show(state, text) {
+  $("orb").className = state;
+  $("status").textContent = text;
+}
+
+function end(reason) {
+  const old = call;
+  if (!old) return;
+  call = null;
+  clearInterval(old.clock);
+  old.socket?.close();
+  old.microphone?.getTracks().forEach((track) => track.stop());
+  old.lock?.release().catch(() => {});
+  old.context.close().catch(() => {});
+  $("controls").hidden = true;
+  $("start").hidden = false;
+  $("call").disabled = false;
+  show("", reason);
+}
+
+async function keepScreenOn(mine) {
+  try { mine.lock = await navigator.wakeLock.request("screen"); } catch { /* Not on every phone. */ }
+}
+
+function microphoneProblem(error) {
+  if (error.name === "NotAllowedError") return "Allow the microphone for this page, then call again.";
+  if (error.name === "NotFoundError") return "No microphone was found.";
+  return "The microphone could not be used.";
+}
+
+async function start(pin) {
+  if (!navigator.mediaDevices || !window.AudioWorkletNode) {
+    show("", "Open this page with its https address in an up-to-date browser.");
+    return;
+  }
+  $("call").disabled = true;
+  $("you").textContent = $("reply").textContent = "";
+  show("thinking", "Calling…");
+
+  // Created during the tap, or the phone won't let it make sound.
+  const mine = call = { context: new AudioContext(), turn: 0, sources: new Set(), at: 0, muted: false, done: 0, decoding: Promise.resolve(), pending: 0 };
+  mine.context.resume();
+  try {
+    mine.microphone = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    await mine.context.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    if (call === mine) end(microphoneProblem(error));
+    mine.microphone?.getTracks().forEach((track) => track.stop());
+    return;
+  }
+  if (call !== mine) return;
+  mine.microphone.getTracks()[0].onended = () => call === mine && end("The microphone was turned off.");
+
+  const address = new URL(location.pathname.replace(/\/+$/, "") + "/ws", location.href);
+  address.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = mine.socket = new WebSocket(address);
+  socket.binaryType = "arraybuffer";
+  socket.onopen = () => socket.send(JSON.stringify({ pin }));
+  socket.onclose = () => call === mine && end(mine.connected ? "The call dropped." : "JARVIS could not be reached.");
+  socket.onmessage = (event) => {
+    if (call !== mine) return;
+    if (event.data instanceof ArrayBuffer) play(mine, event.data);
+    else receive(mine, JSON.parse(event.data));
+  };
+}
+
+function connected(mine) {
+  mine.connected = true;
+  $("pin").value = "";
+  $("start").hidden = true;
+  $("controls").hidden = false;
+  $("mute").setAttribute("aria-pressed", "false");
+  keepScreenOn(mine);
+  const node = new AudioWorkletNode(mine.context, "caller", { numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit" });
+  node.port.onmessage = ({ data }) => {
+    // When the connection can't keep up, old sound is of no use.
+    if (mine.socket.readyState === 1 && mine.socket.bufferedAmount < 128000)
+      mine.socket.send(mine.muted ? new ArrayBuffer(data.byteLength) : data);
+  };
+  mine.node = node;
+  mine.context.createMediaStreamSource(mine.microphone).connect(node);
+}
+
+function receive(mine, message) {
+  if (message.type === "refused") return end(message.message);
+  if (message.type === "connected") return connected(mine);
+  if (message.turn < mine.turn) return;
+  if (message.turn > mine.turn) {
+    mine.turn = message.turn;
+    mine.hangup = false;
+    silence(mine);
+    $("reply").textContent = "";
+  }
+  if (message.type === "thinking") show("thinking", "Thinking…");
+  if (message.type === "stop") show("listening", "Listening");
+  if (message.type === "heard") $("you").textContent = message.text;
+  if (message.type === "reply") $("reply").textContent += (($("reply").textContent && " ") + message.text);
+  if (message.type === "hangup") mine.hangup = true;
+  if (message.type === "done") { mine.done = message.turn; finish(mine); }
+}
+
+function silence(mine) {
+  mine.sources.forEach((source) => { source.onended = null; source.stop(); });
+  mine.sources.clear();
+  mine.at = 0;
+}
+
+function play(mine, data) {
+  const turn = new DataView(data).getUint32(0);
+  if (turn !== mine.turn) return;
+  mine.pending++;
+  // One after another, so the parts stay in order.
+  mine.decoding = mine.decoding.then(async () => {
+    try {
+      const sound = await mine.context.decodeAudioData(data.slice(4));
+      if (call !== mine || turn !== mine.turn) return;
+      const source = mine.context.createBufferSource();
+      source.buffer = sound;
+      source.connect(mine.context.destination);
+      mine.at = Math.max(mine.at, mine.context.currentTime + 0.03);
+      source.start(mine.at);
+      mine.at += sound.duration;
+      mine.sources.add(source);
+      source.onended = () => { mine.sources.delete(source); finish(mine); };
+      show("speaking", "Speaking");
+    } catch { /* One bad part must not end the call. */ }
+    finally { mine.pending--; finish(mine); }
+  });
+}
+
+function finish(mine) {
+  if (call !== mine || mine.done !== mine.turn || mine.pending || mine.sources.size) return;
+  mine.done = -1;
+  if (mine.hangup) return end("Call ended");
+  mine.socket.send(JSON.stringify({ type: "played", turn: mine.turn }));
+  show("listening", mine.muted ? "Muted" : "Listening");
+}
+
+$("start").onsubmit = (event) => { event.preventDefault(); if (!call) start($("pin").value); };
+$("hangup").onclick = () => end("Call ended");
+$("mute").onclick = () => {
+  if (!call) return;
+  call.muted = !call.muted;
+  $("mute").setAttribute("aria-pressed", String(call.muted));
+  if ($("orb").className === "listening") show("listening", call.muted ? "Muted" : "Listening");
+};
+document.addEventListener("visibilitychange", () => {
+  if (!call || document.hidden) return;
+  call.context.resume();
+  if (call.connected) keepScreenOn(call);
+});
+</script>
+</body>
+</html>

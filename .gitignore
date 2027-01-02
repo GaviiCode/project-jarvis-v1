@@ -39,6 +39,9 @@ models/stt/
 data/pc_control.json
 data/pc_control.log
 
+# PIN for calls from a phone (hashed)
+data/phone_call.json
+
 # Old JARVIS browser profile (may hold site sign-ins)
 data/browser_profile/
 

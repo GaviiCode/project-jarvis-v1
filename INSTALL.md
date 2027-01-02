@@ -317,6 +317,18 @@ Address a request to Hermes from JARVIS, for example:
 
 The first use may open Hermes setup/OAuth flows. Spotify requires your own Spotify developer app and login; Google Workspace requires Google OAuth approval.
 
+Calls from your phone
+
+You can talk to JARVIS from your phone's browser, as in a phone call. There is no phone number.
+
+1. Install Tailscale (free for personal use, https://tailscale.com/download) on this PC and on the phone, and sign in with the same account on both.
+2. Run `phone_call.bat` and choose a PIN. If Tailscale shows a link, open it once to allow HTTPS.
+3. Start JARVIS. On the phone, open the address that `phone_call.bat` showed, enter the PIN and tap Call.
+
+Say "goodbye" or tap Hang up to end the call. Keep the page open and the screen on during a call. Talk over JARVIS to stop an answer.
+
+On a call you can chat, hear your email, calendar and reminders, add events and reminders, and ask for the weather or a web search. Controlling the PC, sending email, and changing or deleting things are refused. Only devices in your Tailscale account can reach the page. Five wrong PINs block calls for 15 minutes. `phone_call.bat off` turns calls off.
+
 Gmail accounts
 
 JARVIS supports multiple Gmail profiles. The first account keeps using the

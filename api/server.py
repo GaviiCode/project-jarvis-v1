@@ -45,6 +45,7 @@ from automation.calendar_commands import (
 from automation.updates import handle_updates_action, is_updates_action
 from automation.weather_commands import handle_weather_action, is_weather_action
 from automation.weather_commands import prepare as prepare_weather
+from api import phone_call
 from api.security_routes import router as security_router
 from control.commands import handle_pc_action, is_pc_action
 from creation.phrases import parse_command as parse_creation_command
@@ -95,6 +96,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(security_router)
+app.include_router(phone_call.router)
 
 
 # ============================================================
@@ -376,6 +378,9 @@ except Exception as error:
 
     print("[VOICE] Voice system unavailable.")
     print(error)
+
+
+phone_call.connect(lambda: voice_assistant if voice_available else None)
 
 
 # ============================================================
