@@ -75,3 +75,12 @@ def no_real_creations(tmp_path, monkeypatch):
     monkeypatch.setattr(studio, "folder", lambda: tmp_path / "made")
     monkeypatch.setattr(studio, "settings_path", lambda: tmp_path / "media.json")
     monkeypatch.setattr(studio, "_show", lambda path: True)
+
+
+@pytest.fixture(autouse=True)
+def no_real_telegram(tmp_path, monkeypatch):
+    """Tests must never sign in to, or change, the user's Telegram setup."""
+
+    from api import telegram
+
+    monkeypatch.setattr(telegram, "settings_path", lambda: tmp_path / "telegram.json")

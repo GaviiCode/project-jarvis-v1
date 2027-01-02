@@ -329,6 +329,27 @@ Say "goodbye" or tap Hang up to end the call. Keep the page open and the screen 
 
 On a call you can chat, hear your email, calendar and reminders, add events and reminders, and ask for the weather or a web search. Controlling the PC, sending email, and changing or deleting things are refused. Only devices in your Tailscale account can reach the page. Five wrong PINs block calls for 15 minutes. `phone_call.bat off` turns calls off.
 
+Telegram: chat, voice notes and calls
+
+You can chat with April, send her voice notes and call her in Telegram, from any phone or computer where you use it. Nothing else is needed on the phone.
+
+Telegram can't call your own account, and its bots can't take calls. So April gets a Telegram account of her own, which needs a second phone number.
+
+1. Make April's account in the Telegram app, with the second number.
+2. Signed in as that account, open https://my.telegram.org, choose API development tools and create an app. Any name will do. Note the API ID and the API hash.
+3. Run `telegram.bat`, enter both, and sign in with April's number.
+4. It shows a code. Send that code to April from your own Telegram account. From then on she answers only you.
+5. Start JARVIS. Write to April, hold the microphone button for a voice note, or tap the phone icon to call her.
+
+Everything that works by voice at the PC works here too, also controlling the PC. Say or write `enable PC control` once to switch that on. April still asks before anything risky: answer `yes` or `no` within a minute. Write `stop`, or talk over her on a call, to stop what she is doing. Say "goodbye" to end a call.
+
+- JARVIS must be running on this PC. Messages sent while it was off are not carried out.
+- Forwarded messages are never carried out, because someone else wrote them. Attach files in the JARVIS app instead.
+- Whoever can use your Telegram can control this PC. Turn on two-step verification and a passcode in Telegram.
+- Chats and voice notes pass through Telegram's servers and stay in the chat until you delete them. So do replies about your email, calendar or screen.
+- Telegram watches accounts used through apps like this one and may ban them, and its rules limit using its data with AI. Don't use an account you can't lose.
+- `telegram.bat off` signs April out. Her sign-in is kept in `%APPDATA%\JARVIS\telegram.json`. Never share that file.
+
 Gmail accounts
 
 JARVIS supports multiple Gmail profiles. The first account keeps using the
