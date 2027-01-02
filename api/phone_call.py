@@ -162,12 +162,13 @@ def check_allowed(intent) -> None:
 
 
 class _CallParser:
-    def __init__(self, parser):
+    def __init__(self, parser, check):
         self._parser = parser
+        self._check = check
 
     def parse(self, message):
         intent = self._parser.parse(message)
-        check_allowed(intent)
+        self._check(intent)
         return intent
 
 
@@ -178,10 +179,12 @@ class CallAssistant(VoiceAssistant):
     so a call never disturbs someone talking to April at the PC.
     """
 
+    check = staticmethod(check_allowed)
+
     def __init__(self, assistant, say, conversation):
         self._assistant = assistant
         self._say = say
-        self.intent_parser = _CallParser(assistant.intent_parser)
+        self.intent_parser = _CallParser(assistant.intent_parser, self.check)
         self.conversation_memory = conversation
         self.interrupt_event = threading.Event()
         self.response_cancelled = threading.Event()
@@ -197,17 +200,18 @@ class CallAssistant(VoiceAssistant):
         self.interrupt_event.set()
         self.response_cancelled.set()
 
-    def answer(self, message: str) -> None:
+    def answer(self, message: str) -> str | None:
         self._private_turn = False
         self._chat_turn = False
         try:
             reply = self._process_internal(message)
         except NotOnCalls as refusal:
             self._queue_speech(str(refusal))
-            return
+            return str(refusal)
         if reply and not self._private_turn:
             self.conversation_memory.add_user_message(message)
             self.conversation_memory.add_assistant_message(reply)
+        return reply
 
     def handle_mcp_tool_request(self, request):
         if request.get("tool") != "get_weather":
@@ -242,6 +246,23 @@ class CallAssistant(VoiceAssistant):
         pass
 
 
+def is_stop(text: str) -> bool:
+    """Whether an interruption says stop, and isn't just her name."""
+
+    return bool(InterruptionParser.STOP_WORDS & set(InterruptionParser.normalize(text).split()))
+
+
+def transcribe(assistant, speech) -> str:
+    """The words in 16 kHz sound, or "" when there are none or they aren't English."""
+
+    # Checked here first, so other languages never leave this PC.
+    english = assistant._is_english(speech)
+    if english is False:
+        return ""
+    options = {"check_language": True} if english is None else {}
+    return str(assistant.command_stt.transcribe(speech, **options) or "").strip()
+
+
 # ------------------------------------------------------------
 # One call
 # ------------------------------------------------------------
@@ -253,11 +274,13 @@ class Call:
     of the turn, then a WAV file. It may be called from any thread.
     """
 
-    def __init__(self, assistant, send, vad):
+    answerer = CallAssistant
+
+    def __init__(self, assistant, send, vad, conversation=None):
         self._assistant = assistant
         self._send = send
         self._vad = vad
-        self._conversation = ConversationMemory(max_messages=12)
+        self._conversation = conversation or ConversationMemory(max_messages=12)
         self._lock = threading.Lock()
         self._turn = 0
         self._busy = False
@@ -362,7 +385,7 @@ class Call:
             self._send(turn.to_bytes(4, "big") + sound)
 
     def _answer(self, turn, speech):
-        text = self._transcribe(speech)
+        text = transcribe(self._assistant, speech)
         if not text or turn != self._turn:
             return
         self._send({"type": "heard", "turn": turn, "text": text})
@@ -374,24 +397,21 @@ class Call:
             return
         if InterruptionParser.is_interruption(text) and not IntentParser.is_memory_setting(text):
             # "Stop" already stopped her. Only her name is a call for her.
-            if not InterruptionParser.STOP_WORDS & set(InterruptionParser.normalize(text).split()):
+            if is_stop(text):
+                self.stopped()
+            else:
                 self._say(turn, "I'm listening.")
             return
 
-        answering = CallAssistant(self._assistant, lambda words: self._say(turn, words), self._conversation)
+        answering = self.answerer(self._assistant, lambda words: self._say(turn, words), self._conversation)
         with self._lock:
             if turn != self._turn:
                 return
             self._answering = answering
         answering.answer(text)
 
-    def _transcribe(self, speech):
-        # Checked here first, so other languages never leave this PC.
-        english = self._assistant._is_english(speech)
-        if english is False:
-            return ""
-        options = {"check_language": True} if english is None else {}
-        return str(self._assistant.command_stt.transcribe(speech, **options) or "").strip()
+    def stopped(self):
+        """The caller said "stop" while April was quiet."""
 
 
 # ------------------------------------------------------------

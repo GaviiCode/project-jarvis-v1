@@ -43,7 +43,7 @@ from automation.calendar_commands import (
 from automation.updates import handle_updates_action, is_updates_action
 from automation.weather_commands import handle_weather_action, is_weather_action
 from automation.weather_commands import prepare as prepare_weather
-from api import phone_call
+from api import phone_call, telegram
 from api.security_routes import router as security_router
 from control.commands import handle_pc_action, is_pc_action
 from creation.phrases import parse_command as parse_creation_command
@@ -387,6 +387,13 @@ except Exception as error:
 
 
 phone_call.connect(lambda: voice_assistant if voice_available else None)
+
+
+@app.on_event("startup")
+def _start_telegram():
+
+    telegram.start(lambda: voice_assistant)
+
 
 if SERVER_MODE:
     # Nobody can call her by voice, so April is always awake for chat.
