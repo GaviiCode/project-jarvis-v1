@@ -7,6 +7,7 @@ from config.settings import get_humor_level
 from providers.gemini_provider import GeminiProvider
 from providers.groq_provider import GroqProvider
 from providers.ollama_provider import OllamaProvider
+from config.server_mode import SERVER_MODE
 from providers.model_manager import ModelManager
 from brain.task_router import TASKS, route
 
@@ -131,7 +132,10 @@ class ProviderManager:
             ),
 
             "ollama": OllamaProvider(
-                model=self._get_config(
+                model=(
+                    SERVER_MODE
+                    and self._get_config("ollama", "server_model")
+                ) or self._get_config(
                     "ollama",
                     "model",
                     "llama3:latest",

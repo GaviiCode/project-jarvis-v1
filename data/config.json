@@ -10,7 +10,8 @@
         "special_tasks": ["hard", "coding", "writing"]
     },
     "ollama": {
-        "model": "llama3:latest"
+        "model": "llama3:latest",
+        "server_model": "llama3.1:8b"
     },
     "gemini": {
         "model": "gemini-flash-latest"

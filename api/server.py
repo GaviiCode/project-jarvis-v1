@@ -25,8 +25,6 @@ from commands.groq_key_commands import (
 )
 from config.groq_keys import hide_groq_keys
 from voice.attention import Attention
-from voice import devices
-from voice.audio import AudioNormalizer
 from voice.clap_detector import ClapWatcher
 from voice.wake_word import WakeWordDetector
 from automation.web_commands import (
@@ -65,6 +63,11 @@ from config.settings import (
     set_humor_level,
     set_wake_phrase,
 )
+from config.server_mode import SERVER_MODE
+
+if not SERVER_MODE:
+    from voice import devices
+    from voice.audio import AudioNormalizer
 
 
 # ============================================================
@@ -366,9 +369,12 @@ try:
         response_callback=handle_voice_response_chunk,
     )
 
-    voice_available = True
+    voice_available = voice_assistant.has_audio
 
-    print("[VOICE] Voice system ready.")
+    if voice_available:
+        print("[VOICE] Voice system ready.")
+    else:
+        print("[VOICE] Server mode: chat works, without microphone or speakers.")
 
 except Exception as error:
 
@@ -381,6 +387,10 @@ except Exception as error:
 
 
 phone_call.connect(lambda: voice_assistant if voice_available else None)
+
+if SERVER_MODE:
+    # Nobody can call her by voice, so April is always awake for chat.
+    voice_state.update(state="idle", sleeping=False, awake=True, wake_listening=False)
 
 
 # ============================================================
@@ -419,6 +429,18 @@ def _close_browser():
 def _start_calendar_alerts():
 
     calendar_alerts.start(announce)
+
+
+@app.on_event("startup")
+def _keep_backup_ai_loaded():
+
+    # On a PC the model only takes memory while it is used.
+    if SERVER_MODE:
+        threading.Thread(
+            target=provider_manager.providers["ollama"].keep_loaded,
+            name="ollama-keeper",
+            daemon=True,
+        ).start()
 
 
 @app.on_event("startup")
@@ -501,7 +523,7 @@ def get_text_chat_memory_context(message: str, local: bool = False):
     if not local:
         return text_conversation.get_context()
 
-    if not voice_available or voice_assistant is None:
+    if voice_assistant is None:
         return "\n\n".join(
             part
             for part in (
@@ -537,7 +559,7 @@ MEMORY_INTENTS = ("remember", "forget", "recall")
 def handle_text_memory_command(message: str, local: bool = False) -> str | None:
     """"Remember that ...", "forget ..." and the memory settings, typed in the app."""
 
-    if not local or not voice_available or voice_assistant is None:
+    if not local or voice_assistant is None:
         return None
     try:
         intent = voice_assistant.intent_parser.parse(message)
@@ -600,7 +622,7 @@ def handle_text_web_command(message: str, local: bool = False) -> str | None:
             reply = handle_web_action(tool, arguments)
             return PageReply(reply) if shows_page_text(tool, arguments) else reply
 
-        if not voice_available or voice_assistant is None:
+        if voice_assistant is None:
             return None
 
         if voice_assistant.mcp_registry is None:
@@ -700,6 +722,11 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
                 return PageReply("Only the JARVIS app on this PC can make files.")
             return Creation(entities["action"], entities.get("arguments"))
 
+        if SERVER_MODE and is_pc_action(entities.get("action")):
+            if entities.get("fallback"):
+                return None
+            return PageReply("I'm running on a server, so I can't control a PC from here.")
+
         if is_pc_action(entities.get("action")):
             if not local and entities.get("fallback"):
                 return None  # Control mode is only for the local app; elsewhere this is chat.
@@ -737,17 +764,17 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
                     arguments = {}
                 requested = str(arguments.get("account", ""))
                 selected = switch_account(requested)
-                if voice_available and voice_assistant is not None:
+                if voice_assistant is not None:
                     return voice_assistant.switch_gmail_account(selected)
                 return f"Gmail account switched to {selected}. Restart JARVIS to connect it.{calendar_account_changed()}"
 
             if entities.get("action") == "reauthenticate_gmail":
-                if voice_available and voice_assistant is not None:
+                if voice_assistant is not None:
                     return voice_assistant.reauthenticate_gmail()
                 return "The Gmail token was cleared. Restart JARVIS to sign in again."
 
             if entities.get("action") == "create_reminder":
-                if voice_available and voice_assistant is not None:
+                if voice_assistant is not None:
                     arguments = entities.get("arguments", {})
                     return voice_assistant.create_reminder(
                         str(arguments.get("due_at", "")),
@@ -757,7 +784,7 @@ def handle_text_local_command(message: str, local: bool = False) -> str | None:
                 return "Reminder service is not ready yet."
 
             if entities.get("action") == "list_reminders":
-                if voice_available and voice_assistant is not None:
+                if voice_assistant is not None:
                     pending = voice_assistant.reminder_scheduler.list_pending()
                     if not pending:
                         return "You have no pending reminders."
@@ -828,7 +855,7 @@ def health():
 
     # The sound driver can hang for good. scripts/keep_running.py then starts
     # the backend again.
-    if devices.busy_seconds() > DRIVER_STUCK_SECONDS:
+    if not SERVER_MODE and devices.busy_seconds() > DRIVER_STUCK_SECONDS:
 
         raise HTTPException(
             status_code=503,

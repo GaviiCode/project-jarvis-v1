@@ -38,9 +38,12 @@ from config.gmail_accounts import (
 
 from automation.mcp.manager import (
     MCPManager,
+    SPOTIFY_NOT_SET_UP,
     create_spotify_config,
     create_gmail_config,
     create_local_web_config,
+    gmail_is_set_up,
+    spotify_is_set_up,
 )
 from automation.mcp.tool_registry import MCPToolRegistry
 
@@ -300,11 +303,13 @@ class JarvisEngine:
             timeout=self.MCP_INIT_TIMEOUT
         ):
 
-            self.shutdown_mcp()
-
-            raise RuntimeError(
-                "MCP initialization timed out."
+            # Connectors that are ready can be used. The rest join later.
+            print(
+                "[MCP] Some connectors are still starting. "
+                "JARVIS continues meanwhile."
             )
+
+            return
 
         if self._mcp_initialization_error:
 
@@ -481,6 +486,10 @@ class JarvisEngine:
 
         try:
 
+            if not spotify_is_set_up():
+
+                raise RuntimeError("its keys are not set.")
+
             await self._connect_mcp_server(
                 name="spotify",
                 config=create_spotify_config(),
@@ -504,6 +513,10 @@ class JarvisEngine:
         # ========================================================
 
         try:
+
+            if not gmail_is_set_up():
+
+                raise RuntimeError("it is not signed in.")
 
             await self._connect_mcp_server(
                 name="gmail",
@@ -2396,6 +2409,14 @@ class JarvisEngine:
             )
 
             return response
+
+        if server_name == "spotify" and not spotify_is_set_up():
+
+            self._print_response(
+                SPOTIFY_NOT_SET_UP
+            )
+
+            return SPOTIFY_NOT_SET_UP
 
         jarvis_action = arguments.get(
             "_jarvis_action"

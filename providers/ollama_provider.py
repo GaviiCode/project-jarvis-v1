@@ -44,6 +44,11 @@ class OllamaProvider(BaseProvider):
 
         return self.client.warm_up()
 
+    def keep_loaded(self):
+        """Keep the model in memory for good. Never returns."""
+
+        self.client.keep_loaded()
+
     # ============================================================
     # NORMAL CHAT
     # ============================================================

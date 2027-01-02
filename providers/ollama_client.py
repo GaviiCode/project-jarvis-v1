@@ -4,6 +4,7 @@ import time
 
 import ollama
 
+from config.server_mode import SERVER_MODE
 from memory.conversation import ConversationMemory
 
 
@@ -15,7 +16,11 @@ class OllamaClient:
 
     # Keep the model loaded after warm-up / normal requests.
     # This prevents another cold start after a short idle period.
-    DEFAULT_KEEP_ALIVE = "30m"
+    # A server has nothing else to do with the memory, so there it stays (-1).
+    DEFAULT_KEEP_ALIVE = -1 if SERVER_MODE else "30m"
+
+    # How often keep_loaded() looks.
+    CHECK_SECONDS = 60
 
     # ============================================================
     # INITIALIZATION
@@ -317,6 +322,46 @@ class OllamaClient:
             )
 
             return False
+
+    # ============================================================
+    # STAY LOADED
+    # ============================================================
+
+    def is_loaded(self) -> bool:
+
+        return any(
+            loaded.model == self.model
+            for loaded in ollama.ps().models
+        )
+
+    def keep_loaded(self, wait=time.sleep):
+        """Load the model, and load it again if Ollama restarts. Never returns.
+
+        For a thread of its own in server mode.
+        """
+
+        kept = None
+
+        while True:
+
+            model = self.model
+
+            try:
+
+                if kept and kept != model:
+
+                    # Two models at once may not fit in the memory.
+                    ollama.generate(model=kept, keep_alive=0)
+                    kept = None
+
+                if self.is_loaded() or self.warm_up():
+                    kept = model
+
+            except Exception as error:
+
+                print(f"[OLLAMA] Could not keep {model} loaded: {error}")
+
+            wait(self.CHECK_SECONDS)
 
     # ============================================================
     # NORMAL CHAT

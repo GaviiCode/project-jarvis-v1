@@ -895,6 +895,36 @@ def _get_env(
 
 
 # ============================================================
+# WHAT IS SET UP
+# ============================================================
+
+SPOTIFY_NOT_SET_UP = (
+    "Spotify isn't set up yet. Add its keys in JARVIS Setup, "
+    "under Change API keys, then restart JARVIS."
+)
+
+
+def spotify_is_set_up() -> bool:
+    """Without both keys the connector can't work, and waiting for it slows the start."""
+
+    return bool(
+        _get_env("SPOTIFY_CLIENT_ID")
+        and _get_env("SPOTIFY_CLIENT_SECRET")
+    )
+
+
+def gmail_is_set_up() -> bool:
+    """The Gmail connector stops at once without Google's sign-in file.
+
+    It also accepts that file from the folder JARVIS runs in.
+    """
+
+    sign_in_file = active_paths()[0]
+
+    return sign_in_file.exists() or os.path.exists(sign_in_file.name)
+
+
+# ============================================================
 # SPOTIFY CONFIG
 # ============================================================
 

@@ -11,16 +11,22 @@ import wave
 from concurrent.futures import Future
 
 import numpy as np
-import sounddevice as sd
-import winsound
 
-from voice.microphone import MicrophoneManager
-from voice.audio import AudioNormalizer
-from voice.devices import find_microphone, microphone_stream
-from voice.vad import VoiceActivityDetector
-from voice.speech_capture import SpeechCapture
-from voice.stt import CommandTranscriber, SpeechToText
-from voice.tts_engine import TextToSpeech
+from config.server_mode import SERVER_MODE
+
+if not SERVER_MODE:
+    # These need Windows, sound hardware and the large speech libraries.
+    import sounddevice as sd
+    import winsound
+
+    from voice.microphone import MicrophoneManager
+    from voice.audio import AudioNormalizer
+    from voice.devices import find_microphone, microphone_stream
+    from voice.vad import VoiceActivityDetector
+    from voice.speech_capture import SpeechCapture
+    from voice.stt import CommandTranscriber, SpeechToText
+    from voice.tts_engine import TextToSpeech
+
 from voice.speech_formatter import SpeechFormatter
 from voice.interruption import (
     EchoCanceller,
@@ -52,9 +58,12 @@ from config.groq_keys import hide_groq_keys
 
 from automation.mcp.manager import (
     MCPManager,
+    SPOTIFY_NOT_SET_UP,
     create_spotify_config,
     create_gmail_config,
     create_local_web_config,
+    gmail_is_set_up,
+    spotify_is_set_up,
 )
 
 from automation.mcp.tool_registry import (
@@ -339,6 +348,185 @@ class VoiceAssistant:
         )
         self.reminder_scheduler.start()
 
+        # Without sound there is still chat, memory, reminders and connectors.
+        self.has_audio = not SERVER_MODE
+
+        if self.has_audio:
+            self._load_audio()
+
+        self.speech_formatter = SpeechFormatter()
+
+        # ==================================================
+        # TTS THREAD CONTROL
+        # ==================================================
+
+        self.tts_shutdown = threading.Event()
+
+        self.synthesis_queue = queue.Queue()
+
+        self.playback_condition = (
+            threading.Condition()
+        )
+
+        self.pending_audio = {}
+
+        # Text of each chunk, so April can recognize her own words.
+        self.spoken_texts = {}
+
+        # ==================================================
+        # AUDIO ORDER
+        # ==================================================
+
+        self.next_speech_id = 0
+
+        self.next_playback_id = 0
+
+        self.playback_finished_id = -1
+
+        # ==================================================
+        # RESPONSE STATE
+        # ==================================================
+
+        self.running = False
+
+        self.processing = False
+
+        self.shutdown_requested = False
+
+        self.speaking = threading.Event()
+
+        # Set when user says "Jarvis" / "stop".
+        self.interrupt_event = threading.Event()
+
+        # Prevent additional generated chunks from entering TTS.
+        self.response_cancelled = threading.Event()
+
+        # ==================================================
+        # INTERRUPTION LISTENER
+        # ==================================================
+
+        self.interrupt_listener_stop = (
+            threading.Event()
+        )
+
+        self.interrupt_thread = None
+
+        self.interrupt_listener = None
+
+        # Kept between answers: how April sounds through this microphone.
+        self.echo_canceller = EchoCanceller()
+
+        self.interrupt_vad = None
+
+        # Optional callback(text) -> bool. While set, it is offered
+        # everything overheard during playback; True means it was handled
+        # and April should stop talking.
+        self.overheard_callback = None
+
+        # ==================================================
+        # STREAMING STATE
+        # ==================================================
+
+        self.stream_tts_started = False
+
+        self.synthesis_workers = []
+
+        self.playback_thread = None
+
+        if self.has_audio:
+            self._start_speech_workers()
+
+        # ==================================================
+        # MCP SYSTEM
+        # ==================================================
+
+        self.mcp_manager = None
+        self.mcp_registry = None
+
+        self._mcp_loop = None
+        self._mcp_thread = None
+
+        self._mcp_ready = threading.Event()
+
+        self._mcp_initialized = threading.Event()
+
+        self._mcp_initialization_error = None
+
+        self._mcp_lifecycle_future: Future | None = None
+
+        self._mcp_shutdown_event = None
+
+        print()
+        print(
+            "[VOICE] Initializing MCP system..."
+        )
+
+        try:
+
+            self.initialize_mcp()
+
+        except Exception as error:
+
+            # --------------------------------------------------
+            # MCP is treated as optional overall.
+            #
+            # If the whole MCP subsystem fails to start (event
+            # loop failure, etc.) JARVIS still starts up and
+            # falls back to normal AI chat. mcp_registry stays
+            # None and CommandRouter.process_mcp() reports the
+            # tool system as unavailable instead of crashing.
+            #
+            # Individual server failures (Spotify/Gmail/Web) are
+            # handled separately inside _connect_mcp_servers()
+            # below, so one bad server doesn't trigger this
+            # outer fallback and take down the other two.
+            # --------------------------------------------------
+
+            print()
+            print(
+                "[VOICE] MCP system unavailable: "
+                f"{error}"
+            )
+
+            self.mcp_manager = None
+
+            self.mcp_registry = None
+
+        # ==================================================
+        # COMMAND SYSTEM
+        # ==================================================
+
+        print()
+        print(
+            "[VOICE] Initializing command system..."
+        )
+
+        self.intent_parser = IntentParser()
+
+        self.command_router = CommandRouter(
+            self.provider_manager,
+            mcp_registry=self.mcp_registry,
+        )
+
+        # ==================================================
+        # READY
+        # ==================================================
+
+        print()
+        print("=" * 60)
+        print(
+            "[VOICE] JARVIS voice assistant ready."
+        )
+        print("=" * 60)
+        print()
+
+    # ======================================================
+    # SOUND
+    # ======================================================
+
+    def _load_audio(self):
+        """Open the microphone and load the speech models."""
+
         # ==================================================
         # MICROPHONE
         # ==================================================
@@ -433,86 +621,12 @@ class VoiceAssistant:
             volume=1.0,
         )
 
-        self.speech_formatter = SpeechFormatter()
-
-        # ==================================================
-        # TTS THREAD CONTROL
-        # ==================================================
-
-        self.tts_shutdown = threading.Event()
-
-        self.synthesis_queue = queue.Queue()
-
-        self.playback_condition = (
-            threading.Condition()
-        )
-
-        self.pending_audio = {}
-
-        # Text of each chunk, so April can recognize her own words.
-        self.spoken_texts = {}
-
-        # ==================================================
-        # AUDIO ORDER
-        # ==================================================
-
-        self.next_speech_id = 0
-
-        self.next_playback_id = 0
-
-        self.playback_finished_id = -1
-
-        # ==================================================
-        # RESPONSE STATE
-        # ==================================================
-
-        self.running = False
-
-        self.processing = False
-
-        self.shutdown_requested = False
-
-        self.speaking = threading.Event()
-
-        # Set when user says "Jarvis" / "stop".
-        self.interrupt_event = threading.Event()
-
-        # Prevent additional generated chunks from entering TTS.
-        self.response_cancelled = threading.Event()
-
-        # ==================================================
-        # INTERRUPTION LISTENER
-        # ==================================================
-
-        self.interrupt_listener_stop = (
-            threading.Event()
-        )
-
-        self.interrupt_thread = None
-
-        self.interrupt_listener = None
-
-        # Kept between answers: how April sounds through this microphone.
-        self.echo_canceller = EchoCanceller()
-
-        self.interrupt_vad = None
-
-        # Optional callback(text) -> bool. While set, it is offered
-        # everything overheard during playback; True means it was handled
-        # and April should stop talking.
-        self.overheard_callback = None
-
-        # ==================================================
-        # STREAMING STATE
-        # ==================================================
-
-        self.stream_tts_started = False
+    def _start_speech_workers(self):
+        """Start the threads that turn answers into sound."""
 
         # ==================================================
         # SYNTHESIS WORKERS
         # ==================================================
-
-        self.synthesis_workers = []
 
         for index in range(2):
 
@@ -545,90 +659,6 @@ class VoiceAssistant:
         print(
             "[TTS] Streaming TTS pipeline started."
         )
-
-        # ==================================================
-        # MCP SYSTEM
-        # ==================================================
-
-        self.mcp_manager = None
-        self.mcp_registry = None
-
-        self._mcp_loop = None
-        self._mcp_thread = None
-
-        self._mcp_ready = threading.Event()
-
-        self._mcp_initialized = threading.Event()
-
-        self._mcp_initialization_error = None
-
-        self._mcp_lifecycle_future: Future | None = None
-
-        self._mcp_shutdown_event = None
-
-        print()
-        print(
-            "[VOICE] Initializing MCP system..."
-        )
-
-        try:
-
-            self.initialize_mcp()
-
-        except Exception as error:
-
-            # --------------------------------------------------
-            # MCP is treated as optional overall.
-            #
-            # If the whole MCP subsystem fails to start (event
-            # loop failure, etc.) JARVIS still starts up and
-            # falls back to normal AI chat. mcp_registry stays
-            # None and CommandRouter.process_mcp() reports the
-            # tool system as unavailable instead of crashing.
-            #
-            # Individual server failures (Spotify/Gmail/Web) are
-            # handled separately inside _connect_mcp_servers()
-            # below, so one bad server doesn't trigger this
-            # outer fallback and take down the other two.
-            # --------------------------------------------------
-
-            print()
-            print(
-                "[VOICE] MCP system unavailable: "
-                f"{error}"
-            )
-
-            self.mcp_manager = None
-
-            self.mcp_registry = None
-
-        # ==================================================
-        # COMMAND SYSTEM
-        # ==================================================
-
-        print()
-        print(
-            "[VOICE] Initializing command system..."
-        )
-
-        self.intent_parser = IntentParser()
-
-        self.command_router = CommandRouter(
-            self.provider_manager,
-            mcp_registry=self.mcp_registry,
-        )
-
-        # ==================================================
-        # READY
-        # ==================================================
-
-        print()
-        print("=" * 60)
-        print(
-            "[VOICE] JARVIS voice assistant ready."
-        )
-        print("=" * 60)
-        print()
 
     # ======================================================
     # CALLBACK
@@ -751,15 +781,13 @@ class VoiceAssistant:
             timeout=30
         ):
 
+            # Connectors that are ready can be used. The rest join later.
             print(
-                "[MCP] MCP initialization timed out."
+                "[MCP] Some connectors are still starting. "
+                "JARVIS continues meanwhile."
             )
 
-            self.shutdown_mcp()
-
-            raise RuntimeError(
-                "MCP initialization timed out."
-            )
+            return
 
         # --------------------------------------------------------
         # Check initialization error
@@ -978,6 +1006,10 @@ class VoiceAssistant:
 
         try:
 
+            if not spotify_is_set_up():
+
+                raise RuntimeError("its keys are not set.")
+
             print(
                 "[MCP] Connecting to Spotify..."
             )
@@ -1026,6 +1058,10 @@ class VoiceAssistant:
         # --------------------------------------------------------
 
         try:
+
+            if not gmail_is_set_up():
+
+                raise RuntimeError("it is not signed in.")
 
             print()
             print(
@@ -2396,6 +2432,14 @@ class VoiceAssistant:
             )
 
             return response
+
+        if server_name == "spotify" and not spotify_is_set_up():
+
+            self._speak_and_finish(
+                SPOTIFY_NOT_SET_UP
+            )
+
+            return SPOTIFY_NOT_SET_UP
 
         # ==================================================
         # SPECIAL JARVIS ACTION
@@ -5360,26 +5404,7 @@ class VoiceAssistant:
             "[VOICE] Microphone stopped."
         )
 
-    # ======================================================
-    # SHUTDOWN
-    # ======================================================
-
-    def shutdown(
-        self,
-    ):
-
-        if self.shutdown_requested:
-
-            return
-
-        self.shutdown_requested = True
-
-        self.running = False
-
-        print()
-        print(
-            "[VOICE] Fully shutting down..."
-        )
+    def _shutdown_audio(self):
 
         self.interrupt_event.set()
 
@@ -5440,6 +5465,30 @@ class VoiceAssistant:
         except Exception:
 
             pass
+
+    # ======================================================
+    # SHUTDOWN
+    # ======================================================
+
+    def shutdown(
+        self,
+    ):
+
+        if self.shutdown_requested:
+
+            return
+
+        self.shutdown_requested = True
+
+        self.running = False
+
+        print()
+        print(
+            "[VOICE] Fully shutting down..."
+        )
+
+        if self.has_audio:
+            self._shutdown_audio()
 
         try:
 
